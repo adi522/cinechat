@@ -1,5 +1,7 @@
 import generated from './corpus.generated.js';
 import { buildIndex, search } from './bm25.js';
+import { embedQuery } from './embeddings.js';
+import { hasVectors, similarities } from './vectors.js';
 import { buildDomainTerms, corpusLanguage } from './guardrails.js';
 
 let cached = null;
@@ -176,4 +178,59 @@ export function aggregateSlice({ metric, dir }, size = 8) {
   const movies = getCorpus().movies.filter((m) => typeof m[metric] === 'number');
   movies.sort((a, b) => (dir === 'asc' ? a[metric] - b[metric] : b[metric] - a[metric]));
   return movies.slice(0, size).map((movie) => ({ movie, score: 0, matched: [], specific: true }));
+}
+
+
+/**
+ * Retrieval that combines lexical and semantic evidence.
+ *
+ * BM25 is exact and cheap but blind to a question like "a movie about dreams":
+ * a film literally titled "Robot Dreams" wins on the word. Cosine similarity
+ * over precomputed film vectors knows the film the reader means without sharing
+ * its words. The two are blended 60/40 in favour of the vectors, with BM25
+ * scores normalised to the best hit so the mix is stable across queries.
+ *
+ * With no token, no vectors, or a rate-limited query embed, this degrades to the
+ * BM25 result exactly as before.
+ */
+export const HYBRID_VECTOR_WEIGHT = 0.6;
+export const HYBRID_SEMANTIC_FLOOR = 0.45;
+
+/** The blend itself, kept pure so the weighting can be tested without a provider. */
+export function blendScores(candidates, { limit = 6 } = {}) {
+  return [...candidates.values()]
+    .map((c) => ({
+      movie: c.movie,
+      score: HYBRID_VECTOR_WEIGHT * Math.max(0, c.cos || 0) + (1 - HYBRID_VECTOR_WEIGHT) * (c.bm || 0),
+      cosine: Number((c.cos || 0).toFixed(3)),
+      bm25: Number((c.bm || 0).toFixed(3)),
+      // A strong semantic match identifies a film even when the words did not,
+      // which is what stops "a movie about dreams" being refused.
+      specific: Boolean(c.specific) || (c.cos || 0) >= HYBRID_SEMANTIC_FLOOR,
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
+export async function hybridRetrieve(query, { limit = 6, key = process.env.HF_TOKEN } = {}) {
+  const lexical = retrieve(query, { limit: Math.max(limit * 4, 20) });
+  const queryVector = hasVectors() ? await embedQuery(query, { key }) : null;
+  if (!queryVector) return { ...lexical, mode: 'bm25' };
+
+  const sims = similarities(queryVector);
+  const bestBm25 = lexical.results[0]?.score || 1;
+  const candidates = new Map();
+  for (const r of lexical.results) {
+    candidates.set(String(r.movie.id), { movie: r.movie, bm: r.score / bestBm25, specific: r.specific, cos: 0 });
+  }
+  const semantic = [...sims.entries()].sort((a, b) => b[1] - a[1]).slice(0, Math.max(limit * 4, 20));
+  for (const [id, cos] of semantic) {
+    const movie = getCorpus().byId.get(String(id));
+    if (!movie) continue;
+    const existing = candidates.get(String(id)) || { movie, bm: 0, specific: false, cos: 0 };
+    existing.cos = cos;
+    candidates.set(String(id), existing);
+  }
+
+  return { ...lexical, results: blendScores(candidates, { limit }), mode: 'hybrid' };
 }

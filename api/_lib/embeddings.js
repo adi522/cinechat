@@ -2,15 +2,16 @@
  * Embedding retrieval over the film corpus.
  *
  * Vectors are precomputed once (scripts/embed-corpus.mjs) and committed as
- * api/_lib/embeddings.generated.js, so a request only ever embeds the query.
- * NVIDIA's OpenAI-compatible endpoint is tried first; if it is unavailable the
- * caller falls back to BM25 alone rather than failing the answer.
+ * api/_lib/vectors.generated.js, int8-quantised, so a request only ever embeds
+ * the query. Hugging Face's OpenAI-compatible router is the provider; with no
+ * token, or on a rate limit, retrieval falls back to BM25 alone rather than
+ * failing the answer.
  */
-export const NVIDIA_EMBED_BASE = 'https://integrate.api.nvidia.com/v1';
-export const EMBED_MODELS = ['nvidia/nv-embedqa-e5-v5', 'nvidia/llama-3.2-nv-embedqa-1b-v2', 'baai/bge-m3'];
+export const HF_EMBED_URL = 'https://router.huggingface.co/v1/embeddings';
+export const HF_EMBED_MODEL = 'BAAI/bge-m3';
 
 export function embedText(text) {
-  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 2000);
 }
 
 export function filmText(movie) {
@@ -28,12 +29,12 @@ export function filmText(movie) {
   );
 }
 
-/** One batch call. Returns vectors in input order. */
-export async function embedBatch(texts, { key, model = EMBED_MODELS[0], inputType = 'passage', timeoutMs = 20000 } = {}) {
-  const res = await fetch(`${NVIDIA_EMBED_BASE}/embeddings`, {
+/** One batch call to Hugging Face. Returns vectors in input order. */
+export async function embedBatch(texts, { key, model = HF_EMBED_MODEL, timeoutMs = 60000 } = {}) {
+  const res = await fetch(HF_EMBED_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model, input: texts, input_type: inputType, encoding_format: 'float' }),
+    body: JSON.stringify({ model, input: texts, encoding_format: 'float' }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
@@ -58,20 +59,21 @@ export function cosine(a, b) {
   return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
 }
 
-/** Query embedding at request time, cached in-process for repeat questions. */
 const queryCache = new Map();
 
-export async function embedQuery(text, { key, model = EMBED_MODELS[0], timeoutMs = 6000 } = {}) {
+/** Query embedding at request time. Null means "use BM25 only for this request". */
+export async function embedQuery(text, { key = process.env.HF_TOKEN, model = HF_EMBED_MODEL, timeoutMs = 5000 } = {}) {
   if (!key) return null;
   const cacheKey = `${model}:${text}`;
   if (queryCache.has(cacheKey)) return queryCache.get(cacheKey);
   try {
-    const [vector] = await embedBatch([embedText(text)], { key, model, inputType: 'query', timeoutMs });
+    const [vector] = await embedBatch([embedText(text)], { key, model, timeoutMs });
     if (!vector) return null;
     if (queryCache.size > 500) queryCache.clear();
     queryCache.set(cacheKey, vector);
     return vector;
   } catch {
+    // A rate limit or a slow provider costs this request its vectors, not its answer.
     return null;
   }
 }

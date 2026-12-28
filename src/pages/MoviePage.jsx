@@ -94,6 +94,18 @@ export default function MoviePage() {
           <img src={backdrop} alt="" className="absolute inset-0 h-full w-full object-cover opacity-25" />
         ) : null}
         <div className="absolute inset-0 bg-gradient-to-t from-ink-900 via-ink-900/80 to-ink-900/30" />
+        {tmdb?.trailer ? (
+          <a
+            href={tmdb.trailer.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Watch the trailer for ${movie.title}`}
+            className="group absolute right-4 top-4 z-10 flex items-center gap-2 rounded-full bg-black/60 px-3 py-2 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-ember-500 hover:text-ink-900"
+          >
+            <span className="flex h-5 w-5 items-center justify-center rounded-full border border-current text-[9px]">&#9654;</span>
+            Trailer
+          </a>
+        ) : null}
         <div className="relative flex gap-4 p-4 sm:gap-5 sm:p-5">
           <div className="w-24 shrink-0 overflow-hidden rounded-xl border border-white/10 sm:w-32">
             {movie.poster ? (
@@ -124,6 +136,11 @@ export default function MoviePage() {
               >
                 Ask CineChat about this
               </button>
+              {tmdb?.trailer ? (
+                <a href={tmdb.trailer.url} target="_blank" rel="noreferrer" className="chip text-[11px]">
+                  Watch trailer
+                </a>
+              ) : null}
               <a href={movie.tmdbUrl} target="_blank" rel="noreferrer" className="chip text-[11px]">
                 Open on TMDB
               </a>
@@ -218,7 +235,15 @@ export default function MoviePage() {
 
       <section className="mt-5 rounded-xl border border-white/5 bg-black/20 p-3">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Where to watch</h2>
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            {providers?.link ? (
+              <a href={providers.link} target="_blank" rel="noreferrer" className="transition hover:text-ember-400">
+                Where to watch <span aria-hidden className="text-slate-600">&#8599;</span>
+              </a>
+            ) : (
+              'Where to watch'
+            )}
+          </h2>
           <span className="text-[10.5px] text-slate-500">{providers?.region || 'IN'}</span>
         </div>
         {providers == null ? (

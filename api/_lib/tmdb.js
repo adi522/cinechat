@@ -104,6 +104,19 @@ function shapeCrew(credits) {
   return out;
 }
 
+/** The official YouTube trailer, or nothing at all - never a dead button. */
+function pickTrailer(videos) {
+  const youtube = (videos || []).filter((v) => v.site === 'YouTube' && v.key);
+  const trailers = youtube.filter((v) => v.type === 'Trailer');
+  const pick =
+    trailers.find((v) => v.official && v.iso_639_1 === 'en') ||
+    trailers.find((v) => v.official) ||
+    trailers[0] ||
+    youtube.find((v) => v.type === 'Teaser');
+  if (!pick) return null;
+  return { key: pick.key, name: pick.name || 'Trailer', url: `https://www.youtube.com/watch?v=${pick.key}`, official: Boolean(pick.official) };
+}
+
 function shapeMovie(json, region) {
   const director = (json.credits?.crew || []).find((c) => c.job === 'Director');
   const summary = {
@@ -152,6 +165,10 @@ function shapeMovie(json, region) {
       profile: IMG(c.profile_path, 'w185'),
     })),
     watchProviders: json['watch/providers'] ? providerShape(json['watch/providers'], region) : null,
+    // TMDB gives the trailer key and one watch-page link per film; it returns no
+    // per-provider URLs, so those chips stay plain text rather than pointing
+    // somewhere invented.
+    trailer: pickTrailer(json.videos?.results),
     recommendations: (json.recommendations?.results || [])
       .filter((r) => r.poster_path)
       .slice(0, 12)
@@ -173,7 +190,7 @@ export async function movieDetails(id, region = process.env.TMDB_REGION || 'IN')
   const hit = cacheRead(detailCache, key, MOVIE_TTL_MS);
   if (hit !== undefined) return hit;
   try {
-    const json = await tmdb(`/movie/${id}`, { append_to_response: 'credits,watch/providers,recommendations' }, { timeoutMs: 9000 });
+    const json = await tmdb(`/movie/${id}`, { append_to_response: 'credits,watch/providers,recommendations,videos' }, { timeoutMs: 9000 });
     const value = shapeMovie(json, region);
     detailCache.set(key, { at: Date.now(), value });
     return value;

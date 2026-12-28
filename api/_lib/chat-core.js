@@ -1,5 +1,6 @@
 import {
   retrieve,
+  hybridRetrieve,
   getCorpus,
   publicMovie,
   aggregateIntent,
@@ -27,6 +28,7 @@ import { offlineAnswer } from './offline-answer.js';
 // and the best document clears a floor. Below this, the honest answer is "not
 // in my index" rather than letting the model improvise.
 export const MIN_TOP_SCORE = 1.5;
+const HYBRID_SEMANTIC_FLOOR = 0.45;
 
 function sourcesOf(retrieved) {
   return retrieved.map(({ movie }) => ({
@@ -52,8 +54,14 @@ function sourcesOf(retrieved) {
  */
 const FOLLOW_UP = /\b(this|that|the same|it|its|they|them|those|these)\b|\b(tell me more|more about|who else|what else|and the|the director|the cast|how long|how old|same film|that one|this one)\b/i;
 
+// A bare attribute word is a follow-up too: "runtime", "cast", "director" are
+// only meaningful against the film the conversation is already about.
+const BARE_ATTRIBUTE =
+  /^(runtime|cast|actors?|director|rating|score|release date|released|budget|revenue|genre|genres|language|trailer|where to watch|watch|plot|story|summary|year|length|how long)\??$/i;
+
 export function isFollowUp(question) {
   const text = String(question || '').trim();
+  if (BARE_ATTRIBUTE.test(text)) return true;
   if (text.split(/\s+/).length > 12) return false;
   return FOLLOW_UP.test(text);
 }
@@ -116,6 +124,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
   // a late refusal has to replace something that is already on screen.
   let streamed = 0;
   let streamBroke = false;
+  let retrieverMode = 'bm25';
   const retrieval = { query: '', terms: [], matched: [], docs: [] };
 
   const finish = (answer, { status = 200, mode, extra = {} } = {}) => ({
@@ -129,6 +138,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
       guardrails: checks,
       retrieval: {
         mode: retrieval.mode || 'none',
+        retriever: retrieverMode,
         query: retrieval.query,
         terms: retrieval.terms,
         matched: retrieval.matched,
@@ -176,16 +186,20 @@ export async function handleChat({ messages, model = null, models = null, limit 
   });
   if (offTopic.blocked && !resolved) return finish(REFUSALS.offTopic, { mode: 'blocked' });
 
-  const found = resolved ? { results: [], terms: [], known: [] } : retrieve(question, { limit });
+  const found = resolved ? { results: [], terms: [], known: [], mode: 'bm25' } : await hybridRetrieve(question, { limit });
+  retrieverMode = found.mode || 'bm25';
   retrieval.query = question;
   retrieval.terms = found.terms;
   retrieval.matched = found.known;
 
   // A hit only counts when it lands on something that identifies a film
   // (title, genre, person, keyword) and clears the score floor.
-  const specificHit = found.results.length > 0 && found.results[0].specific && found.results[0].score >= MIN_TOP_SCORE;
+  // Blended scores live on a different scale from raw BM25, so the floor moves
+  // with the retriever rather than pretending one number fits both.
+  const floor = found.mode === 'hybrid' ? HYBRID_SEMANTIC_FLOOR : MIN_TOP_SCORE;
+  const specificHit = found.results.length > 0 && found.results[0].specific && found.results[0].score >= floor;
   let docs = found.results;
-  let retrievalMode = 'bm25';
+  let retrievalMode = found.mode || 'bm25';
 
   // Comparisons name two or more films, so retrieve exactly those rather than
   // letting BM25 pick one and lose the other.

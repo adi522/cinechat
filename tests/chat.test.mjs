@@ -331,3 +331,28 @@ test('a follow-up after a person question resolves to their films', async () => 
   assert.ok(body.retrieval.docs.length > 0);
   assert.equal(body.mode, 'live');
 });
+
+test('a bare attribute word answers about the film in the conversation', async () => {
+  const messages = [
+    { role: 'user', content: 'Tell me about Interstellar' },
+    { role: 'assistant', content: 'Interstellar is a 2014 film by Christopher Nolan [[m:157336]].' },
+    { role: 'user', content: 'runtime' },
+  ];
+  const { body } = await handleChat({
+    messages,
+    model: fakeModel(async (prompt) => {
+      assert.match(prompt.map((m) => m.content).join(' '), /currently about/);
+      return 'Interstellar runs 169 minutes [[m:157336]].';
+    }),
+  });
+  assert.equal(body.retrieval.mode, 'follow-up');
+  assert.equal(body.retrieval.docs[0].title, 'Interstellar');
+  assert.equal(body.mode, 'live');
+});
+
+test('bare attribute words are follow-ups, not new topics', async () => {
+  for (const q of ['runtime', 'cast', 'director', 'rating', 'where to watch', 'trailer', 'and the runtime?', 'how long is it']) {
+    const { body } = await handleChat({ messages: [{ role: 'user', content: q }] });
+    assert.equal(body.mode, 'clarify', `${q} should ask which film, not refuse on the index`);
+  }
+});
