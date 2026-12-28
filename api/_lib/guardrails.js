@@ -161,6 +161,24 @@ export function verifyAnswer(answer, retrieved, corpusMovies) {
     }
   }
 
+  // Every film named from the context has to carry its citation right after it,
+  // otherwise a reader cannot tell a retrieved fact from a recalled one.
+  for (const { movie } of retrieved) {
+    const title = String(movie.title || '');
+    if (title.length < 4) continue;
+    const at = text.indexOf(title);
+    if (at === -1) continue;
+    // A citation anywhere in the same sentence counts: models usually put it at
+    // the end of the clause, not immediately after the title.
+    const bounds = ['. ', '? ', '! '];
+    const start = Math.max(-1, ...bounds.map((b) => text.lastIndexOf(b, at))) + 1;
+    const ends = bounds.map((b) => text.indexOf(b, at + title.length)).filter((i) => i !== -1);
+    const end = ends.length ? Math.min(...ends) + 1 : text.length;
+    if (!text.slice(start, end).includes(`[[m:${movie.id}]]`)) {
+      violations.push({ type: 'uncited-mention', detail: `names "${title}" without its citation` });
+    }
+  }
+
   const seen = new Set();
   const unique = violations.filter((v) => (seen.has(v.detail) ? false : seen.add(v.detail)));
   return { ok: unique.length === 0, violations: unique };

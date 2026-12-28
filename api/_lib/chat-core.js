@@ -1,4 +1,14 @@
-import { retrieve, getCorpus, publicMovie, aggregateIntent, aggregateSlice } from './corpus.js';
+import {
+  retrieve,
+  getCorpus,
+  publicMovie,
+  aggregateIntent,
+  aggregateSlice,
+  matchTitles,
+  similarMovies,
+  recommendationGenres,
+  recommendationSlice,
+} from './corpus.js';
 import { buildContext, buildSystemPrompt, REFUSALS } from './prompt.js';
 import {
   checkInjection,
@@ -84,7 +94,26 @@ export async function handleChat({ messages, model = null, limit = 6 } = {}) {
   let docs = found.results;
   let retrievalMode = 'bm25';
 
-  if (!specificHit) {
+  // Comparisons name two or more films, so retrieve exactly those rather than
+  // letting BM25 pick one and lose the other.
+  const named = matchTitles(question, corpus.movies);
+  const isComparison = named.length >= 2 && /\b(vs\.?|versus|compare|better than|which is better|or\b)/i.test(question);
+
+  const wantsRecommendation = /\b(watch|recommend|suggest|something|tonight|weekend|in the mood|similar to|like)\b/i.test(question);
+
+  if (isComparison) {
+    docs = named.slice(0, 3).map((movie) => ({ movie, score: 0, matched: [], specific: true }));
+    retrievalMode = 'comparison';
+  } else if (wantsRecommendation) {
+    // "recommend a film like Inception" anchors on that film and adds its
+    // neighbours; "what should I watch tonight" has no anchor, so the shortlist
+    // comes from the mood or genre words, or the best of the catalogue.
+    const anchor = named[0];
+    docs = anchor
+      ? [{ movie: anchor, score: 0, matched: [], specific: true }, ...similarMovies(anchor.id, 6).map((movie) => ({ movie, score: 0, matched: [], specific: true }))]
+      : recommendationSlice(question, 8);
+    retrievalMode = 'recommendation';
+  } else if (!specificHit) {
     const aggregate = aggregateIntent(question);
     if (aggregate) {
       docs = aggregateSlice(aggregate, 8);
@@ -94,20 +123,20 @@ export async function handleChat({ messages, model = null, limit = 6 } = {}) {
 
   retrieval.docs = docs;
   retrieval.mode = retrievalMode;
+  const usedComputedSlice = retrievalMode === 'comparison' || retrievalMode === 'recommendation' || retrievalMode === 'aggregate';
   checks.push({
     name: 'retrieval-coverage',
-    triggered: !specificHit && retrievalMode !== 'aggregate',
-    detail:
-      retrievalMode === 'aggregate'
-        ? `aggregate query answered from a computed ${docs.length}-doc slice`
-        : `${docs.length} docs, top score ${docs[0] ? docs[0].score.toFixed(2) : '0'}, specific hit: ${specificHit}`,
+    triggered: !specificHit && !usedComputedSlice,
+    detail: usedComputedSlice
+      ? `${retrievalMode} query answered from a computed ${docs.length}-doc slice`
+      : `${docs.length} docs, top score ${docs[0] ? docs[0].score.toFixed(2) : '0'}, specific hit: ${specificHit}`,
   });
-  if (!specificHit && retrievalMode !== 'aggregate') {
+  if (!specificHit && !usedComputedSlice) {
     retrieval.docs = [];
     return finish(REFUSALS.emptyRetrieval(corpus.movies.length), { mode: 'blocked' });
   }
 
-  const system = buildSystemPrompt({ context: buildContext(docs), docCount: corpus.movies.length });
+  const system = buildSystemPrompt({ context: buildContext(docs), docCount: corpus.movies.length, mode: retrievalMode });
   const history = messages
     .slice(Math.max(0, messages.length - 7), messages.length - 1)
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));

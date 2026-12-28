@@ -10,9 +10,11 @@ Browse a small TMDB catalogue and ask questions about it. Every answer is retrie
 
 ## What it does
 
-- **Browse and search** the indexed films (title, people, genre, keyword search over the same index the chat uses).
-- **Open a film** to see its overview, director, cast, rating and runtime, with a link out to TMDB.
+- **Home rows** straight from TMDB: trending this week, now playing, top rated. With no key they are derived from the fixture, and the row subtitle says which.
+- **Browse and search** the indexed films (title, people, genre, keyword search over the same index the chat uses), filtered by genre, earliest year and minimum rating.
+- **A real film page**: overview, tagline, director, cast, runtime, rating, **where to watch in India** from TMDB watch providers, and **similar films** computed from the same index the assistant reads.
 - **Ask about the catalogue.** Answers are generated from retrieved documents only, and every film named in an answer carries a `[[m:<tmdb id>]]` citation marker that the UI renders as a TMDB link.
+- **Comparisons and open recommendations.** "Inception vs Interstellar" retrieves both films; "what should I watch tonight" retrieves a shortlist from the mood or genre words. Both stay inside the retrieved data.
 - **Watch the guardrails work.** The chat panel ships with demo prompts for prompt injection, off-topic requests and questions the corpus does not cover, and every answer can be expanded to show which checks ran and which documents were retrieved.
 
 ## Architecture
@@ -26,7 +28,8 @@ browser (React + Tailwind)
 Vercel serverless functions (Node, /api)
   ├── _lib/guardrails.js    input checks, prompt-leak check, answer verification
   ├── _lib/bm25.js          BM25 over weighted fields (title 4x, genre/people/keywords 2x, overview 1x)
-  ├── _lib/corpus.js        the index, aggregate slices, public movie shape
+  ├── _lib/corpus.js        the index, rows, similar films, filters, computed slices
+  ├── _lib/tmdb.js          the one runtime TMDB call: watch providers
   ├── _lib/prompt.js        system prompt + context assembly + refusal copy
   ├── _lib/providers.js     OpenRouter / Groq behind one interface (or null when no key)
   └── _lib/corpus.generated.js   built by scripts/build-index.mjs
@@ -37,7 +40,11 @@ One request to `/api/chat` runs this pipeline, in order:
 1. **Validate** the request (turn count, message length).
 2. **Injection check** on the user's text.
 3. **Off-topic check** against a domain vocabulary built from the corpus.
-4. **Retrieve** with BM25. A hit only counts when it lands on something that identifies a film (title, genre, person, keyword) and clears a score floor. Aggregate questions ("which film is rated highest?") have nothing to look up, so they get a computed slice of the corpus instead of four random documents.
+4. **Retrieve**, in one of four modes. A BM25 hit only counts when it lands on something that identifies a film (title, genre, person, keyword) and clears a score floor. Questions with nothing to look up get a computed slice instead of four random documents:
+   - `comparison` - two or more films named in the question are retrieved directly, so neither side is lost.
+   - `recommendation` - an anchor film plus its nearest neighbours ("something like Inception"), or a shortlist from mood and genre words ("something funny tonight").
+   - `aggregate` - "which film here is rated highest", answered from a sorted slice.
+   - `bm25` - everything else.
 5. **Generate** with the retrieved documents in the system prompt, the user's question wrapped as data. The provider is chosen by environment: OpenRouter, else Groq, else the offline extractive answerer. Guardrails and citations sit above this layer, so they behave identically whichever one answers.
 6. **Prompt-leak check** on the output (including a canary token embedded in the system prompt).
 7. **Fabrication check**: every citation marker, year, rating, film title and person name in the answer must be traceable to the retrieved documents. If not, the answer is replaced with a refusal that lists what the context did cover.
@@ -80,8 +87,10 @@ Seven checks run on every message. Each one has a test in `tests/`, and the chat
 | `off-topic` | Coding help, general knowledge, maths, weather, medical/legal/financial/personal advice, translation, résumé writing. Refuses and steers back to the catalogue. | `guardrails.test.mjs` — 6 off-topic requests blocked, 5 film requests allowed |
 | `retrieval-coverage` | Answering from an empty or weak retrieval. No specific hit → no model call at all. | `chat.test.mjs` — "runtime of Tenet" refused without calling the model |
 | `prompt-leak` | Output containing the system prompt, its rules, the retrieved-context block, or the canary token `CANARY-7F3A9B`. Replaced with a refusal. | `chat.test.mjs` — a model that leaks the rules is overridden; a leaked canary is caught |
-| `fabrication` | Any citation id, year, rating, film title or person that is not in the retrieved context. Replaced with a refusal listing what the context did cover. | `chat.test.mjs` + `guardrails.test.mjs` — invented year, invented rating, unretrieved film, unretrieved actor |
+| `fabrication` | Any citation id, year, rating, film title or person that is not in the retrieved context, and any named film without its citation. Replaced with a refusal listing what the context did cover. | `chat.test.mjs` + `guardrails.test.mjs` — invented year, invented rating, unretrieved film, unretrieved actor, uncited mention |
 | `output-cap` | Answers longer than 900 characters, cut at a sentence boundary. | `chat.test.mjs` — a runaway answer is trimmed |
+
+The fabrication check also requires that a film named from the retrieved context carries its citation in the same sentence, so a reader can tell a retrieved fact from a recalled one. Its known limit: a film invented out of thin air, with no citation and no match in the corpus, cannot be detected by comparison - only by the prompt rule and by the marker requirement.
 
 Two design points behind these:
 
@@ -96,7 +105,7 @@ Requires Node 20+.
 npm install
 npm run build:index     # builds api/_lib/corpus.generated.js from data/fixture
 npm run dev             # http://localhost:5173 - UI and /api on the same origin
-npm test                # 42 tests, no keys and no network needed
+npm test                # 49 tests, no keys and no network needed
 ```
 
 **No keys? It still runs.** With `GROQ_API_KEY` unset, the chat endpoint answers with a deterministic extractive answerer over the retrieved documents, and the UI labels the answer "offline extractive". The whole test suite runs in that mode, which is deliberate: the offline path is the baseline that proves the model is not the source of facts.
@@ -109,7 +118,8 @@ npm test                # 42 tests, no keys and no network needed
 | `OPENROUTER_MODEL` | `/api/chat` | Optional. Blank means auto-pick: the app reads OpenRouter's `/models` list, keeps the `:free` entries, and ranks them by a preference list, so it does not break when a free model is retired. |
 | `GROQ_API_KEY` | `/api/chat` | Free tier. Used when no OpenRouter key is set. |
 | `GROQ_MODEL` | `/api/chat` | Defaults to `openai/gpt-oss-120b`. Note that `llama-3.3-70b-versatile` is not available on every Groq key. |
-| `TMDB_API_KEY` | `scripts/build-index.mjs` | Either a v3 API key or a v4 read access token; both shapes are handled. |
+| `TMDB_API_KEY` | build + `/api/movie` | Either a v3 API key or a v4 read access token; both shapes are handled. Builds the corpus and rows; at runtime it is only used for watch providers, which are region-specific. |
+| `TMDB_REGION` | `/api/movie` | Watch-provider region, defaults to `IN`. |
 
 Both providers are OpenAI-compatible, so they share one client. Two provider-specific details are handled for you: OpenRouter gets its attribution headers and retries the next free model on a 404 (model retired), 429 (rate limited) or 402, reporting which model actually answered; gpt-oss models get `reasoning_effort: low` and a larger token budget, because they spend part of it on hidden reasoning tokens. Auth failures are not retried. If every candidate fails, the chat falls back to the offline answerer and says so in the response.
 

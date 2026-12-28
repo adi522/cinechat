@@ -11,6 +11,8 @@ export const getMovies = (params = {}) => {
   return fetch(`/api/movies${qs ? `?${qs}` : ''}`).then(json);
 };
 
+export const getMovie = (id, region = 'IN') => fetch(`/api/movie?id=${encodeURIComponent(id)}&region=${region}`).then(json);
+
 export const postChat = (messages) =>
   fetch('/api/chat', {
     method: 'POST',

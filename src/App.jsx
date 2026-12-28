@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ChatPanel from './components/ChatPanel.jsx';
 import MovieCard from './components/MovieCard.jsx';
 import MovieModal from './components/MovieModal.jsx';
+import Row from './components/Row.jsx';
 import { ChatIcon, FilmIcon, GithubIcon, SearchIcon } from './components/Icons.jsx';
 import { getHealth, getMovies, postChat } from './lib/api.js';
 
@@ -20,6 +21,9 @@ export default function App() {
   const [debounced, setDebounced] = useState('');
   const [genre, setGenre] = useState('All');
   const [sort, setSort] = useState('popularity');
+  const [yearFrom, setYearFrom] = useState('');
+  const [minRating, setMinRating] = useState('');
+  const [rows, setRows] = useState({ trending: [], nowPlaying: [], topRated: [] });
   const [selected, setSelected] = useState(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [messages, setMessages] = useState([]);
@@ -40,14 +44,23 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    getMovies({ q: debounced, sort, limit: 60 })
+    getMovies({ q: debounced, sort, yearFrom, minRating, limit: 60 })
       .then((data) => !cancelled && setMovies(data.movies))
       .catch(() => !cancelled && setMovies([]))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [debounced, sort]);
+  }, [debounced, sort, yearFrom, minRating]);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all(['trending', 'nowPlaying', 'topRated'].map((row) => getMovies({ row, limit: 12 }).then((d) => [row, d.movies]).catch(() => [row, []])))
+      .then((pairs) => !cancelled && setRows(Object.fromEntries(pairs)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const genres = useMemo(() => {
     const counts = new Map();
@@ -59,6 +72,9 @@ export default function App() {
     () => (genre === 'All' ? movies : movies.filter((m) => m.genres.includes(genre))),
     [movies, genre]
   );
+
+  const filtering = Boolean(debounced) || genre !== 'All' || Boolean(yearFrom) || Boolean(minRating);
+  const rowSource = health?.corpus?.source === 'tmdb' ? 'live TMDB rows' : 'derived from the offline fixture';
 
   const ask = useCallback(async (text) => {
     setChatError(null);
@@ -167,7 +183,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {genres.slice(0, 12).map((g) => (
               <button key={g} type="button" onClick={() => setGenre(g)} className={`chip ${genre === g ? 'chip-active' : ''}`}>
                 {g}
@@ -175,7 +191,60 @@ export default function App() {
             ))}
           </div>
 
-          <div className="mt-5">
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+            <label className="flex items-center gap-1.5">
+              From
+              <select
+                value={yearFrom}
+                onChange={(e) => setYearFrom(e.target.value)}
+                className="rounded-lg border border-white/10 bg-ink-800 px-2 py-1 text-xs text-slate-300 focus:border-ember-400/50 focus:outline-none"
+              >
+                <option value="">any year</option>
+                <option value="2020">2020</option>
+                <option value="2015">2015</option>
+                <option value="2010">2010</option>
+                <option value="2000">2000</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5">
+              Rated
+              <select
+                value={minRating}
+                onChange={(e) => setMinRating(e.target.value)}
+                className="rounded-lg border border-white/10 bg-ink-800 px-2 py-1 text-xs text-slate-300 focus:border-ember-400/50 focus:outline-none"
+              >
+                <option value="">any rating</option>
+                <option value="8.5">8.5+</option>
+                <option value="8">8.0+</option>
+                <option value="7.5">7.5+</option>
+              </select>
+            </label>
+            {filtering ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setGenre('All');
+                  setYearFrom('');
+                  setMinRating('');
+                }}
+                className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-400 hover:text-white"
+              >
+                clear
+              </button>
+            ) : null}
+            <span className="ml-auto text-slate-600">{visible.length} films</span>
+          </div>
+
+          {!filtering ? (
+            <>
+              <Row title="Trending this week" subtitle={rowSource} movies={rows.trending} onOpen={setSelected} />
+              <Row title="Now playing" subtitle={rowSource} movies={rows.nowPlaying} onOpen={setSelected} />
+              <Row title="Top rated" subtitle={rowSource} movies={rows.topRated} onOpen={setSelected} />
+            </>
+          ) : null}
+
+          <div className="mt-6">
             {loading ? (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
                 {Array.from({ length: 8 }).map((_, i) => (
@@ -223,7 +292,7 @@ export default function App() {
         )}
       </div>
 
-      <MovieModal movie={selected} onClose={() => setSelected(null)} onAsk={askAbout} />
+      <MovieModal movie={selected} onClose={() => setSelected(null)} onAsk={askAbout} onOpenMovie={setSelected} />
     </div>
   );
 }
