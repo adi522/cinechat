@@ -82,7 +82,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto max-w-7xl px-4 pb-24 pt-6 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-6">
+        <main className="mx-auto max-w-7xl px-4 pb-32 pt-6 sm:px-6 lg:grid lg:pb-24 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-6">
           <div className="min-w-0">
             <Routes>
               <Route path="/" element={<Home />} />

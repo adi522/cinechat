@@ -204,3 +204,23 @@ test('GET /api/movie still serves the index entry when TMDB fails', async () => 
     else process.env.TMDB_API_KEY = previous;
   }
 });
+
+test('a person with only crew credits still gets a filmography', async () => {
+  const payload = {
+    id: 964826,
+    name: 'Chava Cartas',
+    known_for_department: 'Directing',
+    combined_credits: {
+      cast: [],
+      crew: [{ id: 1621552, title: 'Facing El Chapo', job: 'Director', release_date: '2026-08-21', vote_average: 8.7, poster_path: '/f.jpg' }],
+    },
+  };
+  await withTmdb(payload, async () => {
+    const res = await call(personHandler, { url: '/api/person?id=964826' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.person.credits.length, 1);
+    assert.equal(res.body.person.credits[0].title, 'Facing El Chapo');
+    assert.equal(res.body.person.credits[0].role, 'Director');
+    assert.equal(res.body.person.credits[0].credit, 'crew');
+  });
+});

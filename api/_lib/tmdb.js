@@ -183,14 +183,26 @@ export async function movieDetails(id, region = process.env.TMDB_REGION || 'IN')
 }
 
 function shapePerson(json) {
-  const credits = (json.combined_credits?.cast || [])
-    .filter((c) => c.title && c.poster_path)
+  // A person can work only in crew (a director, a composer) and have no cast
+  // credits at all, so both lists feed the filmography. Cast wins when a film
+  // appears in both, because the role a viewer recognises is the one on screen.
+  const byFilm = new Map();
+  for (const c of json.combined_credits?.cast || []) {
+    if (!c.title || !c.poster_path || byFilm.has(c.id)) continue;
+    byFilm.set(c.id, { ...c, role: c.character || null, credit: 'cast' });
+  }
+  for (const c of json.combined_credits?.crew || []) {
+    if (!c.title || !c.poster_path || byFilm.has(c.id)) continue;
+    byFilm.set(c.id, { ...c, role: c.job || null, credit: 'crew' });
+  }
+  const credits = [...byFilm.values()]
     .sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')))
     .slice(0, 40)
     .map((c) => ({
       id: c.id,
       title: c.title,
-      character: c.character || null,
+      role: c.role,
+      credit: c.credit,
       year: c.release_date ? Number(String(c.release_date).slice(0, 4)) : null,
       rating: c.vote_average ? Math.round(c.vote_average * 10) / 10 : null,
       poster: IMG(c.poster_path, 'w185'),

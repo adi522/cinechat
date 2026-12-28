@@ -84,7 +84,7 @@ export default function MoviePage() {
   const backdrop = tmdb?.backdrop || movie.poster;
 
   return (
-    <article className="pb-4">
+    <article className="pb-6 lg:pb-4">
       <Link to="/" className="inline-flex items-center gap-1.5 text-xs text-slate-400 transition hover:text-white">
         <span aria-hidden>&#8592;</span> All films
       </Link>

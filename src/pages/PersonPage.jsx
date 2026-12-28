@@ -75,7 +75,7 @@ export default function PersonPage() {
   const shortBio = bio.length > 700 && !expanded ? `${bio.slice(0, 700).trimEnd()}...` : bio;
 
   return (
-    <article className="pb-4">
+    <article className="pb-6 lg:pb-4">
       <Link to="/" className="inline-flex items-center gap-1.5 text-xs text-slate-400 transition hover:text-white">
         <span aria-hidden>&#8592;</span> All films
       </Link>
@@ -127,7 +127,7 @@ export default function PersonPage() {
           <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
             {person.credits.map((c) => (
               <Link
-                key={`${c.id}-${c.character || c.title}`}
+                key={`${c.id}-${c.credit}`}
                 to={`/movie/${c.id}`}
                 className="group overflow-hidden rounded-xl border border-white/5 bg-ink-800 transition hover:border-ember-400/40"
               >
@@ -140,7 +140,7 @@ export default function PersonPage() {
                 </div>
                 <p className="truncate px-2 pt-1.5 text-[11.5px] font-medium text-slate-200">{c.title}</p>
                 <p className="truncate px-2 pb-2 text-[10.5px] text-slate-500">
-                  {[c.year, c.character].filter(Boolean).join(' · ') || 'role unlisted'}
+                  {[c.year, c.role].filter(Boolean).join(' · ') || 'role unlisted'}
                 </p>
               </Link>
             ))}
