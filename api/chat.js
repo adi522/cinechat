@@ -28,6 +28,9 @@ export default async function handler(req, res) {
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  // An immediate comment frame: it costs nothing, keeps proxies from holding the
+  // connection open silently, and makes "is this stream live?" answerable.
+  res.write(': open\n\n');
 
   const send = (event, data) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
