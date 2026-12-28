@@ -34,6 +34,10 @@ export default function App() {
       .filter((m) => !m.pending && m.mode !== 'error')
       .slice(-8)
       .map((m) => ({ role: m.role, content: m.content }));
+    // The film the previous answer was about, so "tell me more" has something to
+    // resolve against even when that answer did not repeat the title.
+    const previous = [...messagesRef.current].reverse().find((m) => m.role === 'assistant' && m.sources?.length);
+    const focus = previous?.sources?.[0]?.id || null;
     const next = [...messagesRef.current, { role: 'user', content: text }, { role: 'assistant', pending: true, content: '' }];
     setMessages(next);
     setBusy(true);
@@ -51,6 +55,7 @@ export default function App() {
     let replaced = null;
     try {
       const data = await postChatStream([...history, { role: 'user', content: text }], {
+        focus,
         onToken: (delta) =>
           patchLast((m) => ({ pending: false, streaming: true, content: (m.content || '') + delta })),
         onReplace: (d) => {

@@ -270,3 +270,64 @@ test('nothing that fails a pre-generation check ever reaches the provider', asyn
   }
   assert.deepEqual(calls, [], 'the provider client is never invoked on a refused input');
 });
+
+test('a follow-up resolves to the film the conversation is about', async () => {
+  const first = await ask('Tell me about Interstellar', {
+    model: fakeModel(async () => 'Interstellar (2014) is a science fiction film directed by Christopher Nolan [[m:157336]].'),
+  });
+  const messages = [
+    { role: 'user', content: 'Tell me about Interstellar' },
+    { role: 'assistant', content: first.body.answer },
+    { role: 'user', content: 'Tell more about this film' },
+  ];
+  const { body } = await handleChat({
+    messages,
+    model: fakeModel(async () => 'Interstellar [[m:157336]] follows explorers through a wormhole near Saturn.'),
+  });
+  assert.equal(body.mode, 'live');
+  assert.equal(body.retrieval.mode, 'follow-up');
+  assert.equal(body.retrieval.docs[0].title, 'Interstellar');
+  assert.deepEqual(fired(body), [], 'a resolved follow-up passes the fabrication check');
+});
+
+test('"who else is in it" and "and the director?" stay on the same film', async () => {
+  let messages = [
+    { role: 'user', content: 'Tell me about Interstellar' },
+    { role: 'assistant', content: 'Interstellar is a 2014 film by Christopher Nolan [[m:157336]].' },
+  ];
+  for (const q of ['who else is in it', 'and the director?']) {
+    const { body } = await handleChat({
+      messages: [...messages, { role: 'user', content: q }],
+      model: fakeModel(async () => 'Interstellar [[m:157336]] stars Anne Hathaway and was directed by Christopher Nolan.'),
+    });
+    assert.equal(body.retrieval.mode, 'follow-up', q);
+    assert.equal(body.retrieval.docs[0].title, 'Interstellar', q);
+    assert.equal(body.mode, 'live', q);
+    messages = [...messages, { role: 'user', content: q }, { role: 'assistant', content: body.answer }];
+  }
+});
+
+test('a cold follow-up asks which film instead of claiming the index is empty', async () => {
+  const { body } = await ask('tell me more');
+  assert.equal(body.mode, 'clarify');
+  assert.match(body.answer, /which film do you mean/i);
+  assert.doesNotMatch(body.answer, /index/i);
+});
+
+test('a follow-up after a person question resolves to their films', async () => {
+  const messages = [
+    { role: 'user', content: 'Who is Christopher Nolan?' },
+    { role: 'assistant', content: 'Christopher Nolan is a director.' },
+    { role: 'user', content: 'what else has he directed?' },
+  ];
+  const { body } = await handleChat({
+    messages,
+    model: fakeModel(async (prompt) => {
+      const id = (prompt[0].content.match(/"id":(\d+)/) || [])[1];
+      return `He also directed films such as this one [[m:${id}]].`;
+    }),
+  });
+  assert.equal(body.retrieval.mode, 'follow-up');
+  assert.ok(body.retrieval.docs.length > 0);
+  assert.equal(body.mode, 'live');
+});

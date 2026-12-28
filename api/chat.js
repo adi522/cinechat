@@ -18,7 +18,7 @@ export default async function handler(req, res) {
   const wantsStream = body?.stream === true || /text\/event-stream/.test(req.headers?.accept || '');
 
   if (!wantsStream) {
-    const result = await handleChat({ messages: body?.messages, models });
+    const result = await handleChat({ messages: body?.messages, models, focus: body?.focus || null });
     return sendJson(res, result.status, result.body);
   }
 
@@ -40,6 +40,7 @@ export default async function handler(req, res) {
   const result = await handleChat({
     messages: body?.messages,
     models,
+    focus: body?.focus || null,
     onToken: (delta) => {
       streamedText += delta;
       send('token', { text: delta });

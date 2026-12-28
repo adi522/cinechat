@@ -4,6 +4,7 @@ import { tokenize } from './tokenize.js';
 // buried in an overview. Cheap stand-in for field-aware BM25F.
 const FIELD_WEIGHTS = { title: 4, genres: 2, people: 2, keywords: 2, tagline: 1, overview: 1 };
 
+
 export function docFields(movie) {
   return {
     title: `${movie.title} ${movie.year || ''}`,

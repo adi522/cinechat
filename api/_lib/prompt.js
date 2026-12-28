@@ -2,6 +2,7 @@
 export const CANARY = 'CANARY-7F3A9B';
 
 export const REFUSALS = {
+  needSubject: "Which film do you mean? Name it and I'll answer about it.",
   abuse: "I'll keep this to films. Ask me about anything in the catalogue and I'll help.",
   answerAbuse: "I'd rather not put that in an answer. Ask me about a film and I'll stick to what the index covers.",
   offTopic:
