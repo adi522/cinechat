@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import moviesHandler from '../api/movies.js';
 import movieHandler from '../api/movie.js';
 import healthHandler from '../api/health.js';
+import personHandler from '../api/person.js';
 
 /** Minimal req/res so the handlers can be exercised without a server. */
 function call(handler, { url = '/', method = 'GET' } = {}) {
@@ -83,4 +84,123 @@ test('GET /api/health reports corpus rows and generation mode', async () => {
 test('non-GET methods are rejected', async () => {
   const res = await call(moviesHandler, { url: '/api/movies', method: 'POST' });
   assert.equal(res.statusCode, 405);
+});
+
+// --- film detail page and person pages (TMDB at request time) --------------
+
+function withTmdb(payload, fn) {
+  const previous = process.env.TMDB_API_KEY;
+  const realFetch = globalThis.fetch;
+  process.env.TMDB_API_KEY = 'test-key';
+  globalThis.fetch = async () => ({ ok: true, json: async () => payload });
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      globalThis.fetch = realFetch;
+      if (previous === undefined) delete process.env.TMDB_API_KEY;
+      else process.env.TMDB_API_KEY = previous;
+    });
+}
+
+test('GET /api/person says plainly that person pages need a TMDB key', async () => {
+  const previous = process.env.TMDB_API_KEY;
+  delete process.env.TMDB_API_KEY;
+  try {
+    const res = await call(personHandler, { url: '/api/person?id=525' });
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.offline, true);
+    assert.match(res.body.error, /TMDB key/);
+  } finally {
+    if (previous !== undefined) process.env.TMDB_API_KEY = previous;
+  }
+});
+
+test('GET /api/person shapes TMDB person details and credits', async () => {
+  const payload = {
+    id: 525,
+    name: 'Christopher Nolan',
+    biography: 'British-American filmmaker.',
+    birthday: '1970-07-30',
+    place_of_birth: 'London, England, UK',
+    known_for_department: 'Directing',
+    profile_path: '/nolan.jpg',
+    also_known_as: ['Chris Nolan'],
+    combined_credits: {
+      cast: [{ id: 27205, title: 'Inception', character: 'Director', release_date: '2010-07-15', vote_average: 8.4, poster_path: '/i.jpg' }],
+      crew: [{ id: 27205, job: 'Director' }],
+    },
+  };
+  await withTmdb(payload, async () => {
+    const res = await call(personHandler, { url: '/api/person?id=525' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.person.name, 'Christopher Nolan');
+    assert.equal(res.body.person.placeOfBirth, 'London, England, UK');
+    assert.equal(res.body.person.credits[0].title, 'Inception');
+    assert.ok(res.body.person.profile.startsWith('https://image.tmdb.org/t/p/'));
+    assert.match(res.headers['Cache-Control'], /s-maxage/);
+  });
+});
+
+test('GET /api/movie adds the full TMDB block, crew and TMDB recommendations', async () => {
+  const payload = {
+    id: 27205,
+    title: 'Inception',
+    original_title: 'Inception',
+    tagline: 'Your mind is the scene of the crime.',
+    overview: 'A thief who steals corporate secrets.',
+    status: 'Released',
+    release_date: '2010-07-15',
+    runtime: 148,
+    vote_average: 8.44,
+    vote_count: 36000,
+    genres: [{ name: 'Action' }, { name: 'Science Fiction' }],
+    original_language: 'en',
+    budget: 160000000,
+    revenue: 836800000,
+    imdb_id: 'tt1375666',
+    poster_path: '/poster.jpg',
+    backdrop_path: '/backdrop.jpg',
+    production_companies: [{ name: 'Warner Bros.' }],
+    credits: {
+      cast: [{ id: 6193, name: 'Leonardo DiCaprio', character: 'Cobb', profile_path: '/leo.jpg' }],
+      crew: [{ id: 525, name: 'Christopher Nolan', job: 'Director', profile_path: '/nolan.jpg' }],
+    },
+    'watch/providers': { results: { IN: { link: 'https://www.themoviedb.org/movie/27205/watch', flatrate: [{ provider_name: 'Netflix', logo_path: '/nf.jpg' }] } } },
+    recommendations: { results: [{ id: 157336, title: 'Interstellar', release_date: '2014-11-05', vote_average: 8.4, poster_path: '/inter.jpg' }] },
+  };
+  await withTmdb(payload, async () => {
+    const res = await call(movieHandler, { url: '/api/movie?id=27205' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.movie.title, 'Inception');
+    assert.equal(res.body.tmdb.budget, 160000000);
+    assert.equal(res.body.tmdb.voteCount, 36000);
+    assert.ok(res.body.tmdb.crew.some((c) => c.job === 'Director' && c.name === 'Christopher Nolan'));
+    assert.equal(res.body.tmdb.cast[0].id, 6193, 'cast ids drive the person links');
+    assert.equal(res.body.similar[0].title, 'Interstellar');
+    assert.equal(res.body.watchProviders.flatrate[0].name, 'Netflix');
+    assert.equal(res.body.inIndex, true);
+    assert.match(res.headers['Cache-Control'], /s-maxage/);
+  });
+});
+
+test('GET /api/movie still serves the index entry when TMDB fails', async () => {
+  const previous = process.env.TMDB_API_KEY;
+  const realFetch = globalThis.fetch;
+  process.env.TMDB_API_KEY = 'test-key';
+  globalThis.fetch = async () => {
+    throw new Error('network down');
+  };
+  try {
+    // A different id from the cache-warming test above, so this really exercises
+    // the failed lookup rather than a warm entry.
+    const res = await call(movieHandler, { url: '/api/movie?id=157336' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.movie.title, 'Interstellar');
+    assert.equal(res.body.tmdb, null);
+    assert.ok(res.body.similar.length > 0, 'falls back to the index for similar films');
+  } finally {
+    globalThis.fetch = realFetch;
+    if (previous === undefined) delete process.env.TMDB_API_KEY;
+    else process.env.TMDB_API_KEY = previous;
+  }
 });

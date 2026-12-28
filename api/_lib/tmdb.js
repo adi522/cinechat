@@ -1,8 +1,9 @@
 /**
- * Runtime TMDB access, used only for things the build-time corpus cannot carry:
- * watch providers (region-specific and changing) . Everything else - browse,
- * search, similar films, chat - reads the corpus, so the page can never show a
- * film the assistant cannot answer about.
+ * Runtime TMDB access. Browse, search and chat still read the build-time corpus,
+ * so the assistant can never talk about a film it did not retrieve. The film and
+ * person pages are different: they show everything TMDB returns, fetched live,
+ * cached in-process, and they degrade to the corpus (or to an honest message)
+ * when TMDB is unreachable or no key is set.
  */
 const BASE = 'https://api.themoviedb.org/3';
 const rawKey = () => (process.env.TMDB_API_KEY || process.env.TMDB_READ_TOKEN || '').trim();
@@ -31,6 +32,17 @@ async function tmdb(path, params = {}, { timeoutMs = 8000 } = {}) {
 
 const PROVIDER_TTL_MS = 6 * 60 * 60 * 1000;
 const providerCache = new Map();
+const detailCache = new Map();
+
+const IMG = (path, size) => (path ? `https://image.tmdb.org/t/p/${size}${path}` : null);
+const MOVIE_TTL_MS = 30 * 60 * 1000;
+const PERSON_TTL_MS = 6 * 60 * 60 * 1000;
+
+function cacheRead(cache, key, ttl) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttl) return hit.value;
+  return undefined;
+}
 
 function providerShape(entry, region) {
   const bucket = entry?.results?.[region];
@@ -64,3 +76,157 @@ export async function watchProviders(id, region = process.env.TMDB_REGION || 'IN
 }
 
 export { tmdb };
+
+
+/** Crew jobs worth naming on a film page, in the order a reader looks for them. */
+const KEY_JOBS = [
+  'Director',
+  'Screenplay',
+  'Writer',
+  'Story',
+  'Producer',
+  'Executive Producer',
+  'Original Music Composer',
+  'Director of Photography',
+  'Editor',
+  'Production Design',
+  'Costume Design',
+];
+
+function shapeCrew(credits) {
+  const crew = credits?.crew || [];
+  const out = [];
+  for (const job of KEY_JOBS) {
+    for (const person of crew.filter((c) => c.job === job).slice(0, 3)) {
+      out.push({ id: person.id, name: person.name, job, profile: IMG(person.profile_path, 'w185') });
+    }
+  }
+  return out;
+}
+
+function shapeMovie(json, region) {
+  const director = (json.credits?.crew || []).find((c) => c.job === 'Director');
+  const summary = {
+    id: json.id,
+    title: json.title,
+    year: json.release_date ? Number(String(json.release_date).slice(0, 4)) : null,
+    rating: json.vote_average ? Math.round(json.vote_average * 10) / 10 : null,
+    runtime: json.runtime || null,
+    genres: (json.genres || []).map((g) => g.name),
+    director: director?.name || null,
+    cast: (json.credits?.cast || []).slice(0, 6).map((c) => c.name),
+    overview: json.overview || '',
+    tagline: json.tagline || '',
+    poster: IMG(json.poster_path, 'w500'),
+    tmdbUrl: `https://www.themoviedb.org/movie/${json.id}`,
+  };
+  return {
+    summary,
+    id: json.id,
+    title: json.title,
+    originalTitle: json.original_title,
+    tagline: json.tagline || '',
+    overview: json.overview || '',
+    status: json.status || null,
+    releaseDate: json.release_date || null,
+    runtime: json.runtime || null,
+    rating: summary.rating,
+    voteCount: json.vote_count ?? null,
+    voteAverage: json.vote_average ?? null,
+    genres: summary.genres,
+    originalLanguage: json.original_language || null,
+    spokenLanguages: (json.spoken_languages || []).map((l) => l.english_name || l.name),
+    countries: (json.production_countries || []).map((c) => c.name),
+    budget: json.budget || 0,
+    revenue: json.revenue || 0,
+    homepage: json.homepage || null,
+    imdbId: json.imdb_id || null,
+    poster: IMG(json.poster_path, 'w500'),
+    backdrop: IMG(json.backdrop_path, 'w1280'),
+    productionCompanies: (json.production_companies || []).slice(0, 6).map((c) => c.name),
+    crew: shapeCrew(json.credits),
+    cast: (json.credits?.cast || []).slice(0, 18).map((c) => ({
+      id: c.id,
+      name: c.name,
+      character: c.character || null,
+      profile: IMG(c.profile_path, 'w185'),
+    })),
+    watchProviders: json['watch/providers'] ? providerShape(json['watch/providers'], region) : null,
+    recommendations: (json.recommendations?.results || [])
+      .filter((r) => r.poster_path)
+      .slice(0, 12)
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        year: r.release_date ? Number(String(r.release_date).slice(0, 4)) : null,
+        rating: r.vote_average ? Math.round(r.vote_average * 10) / 10 : null,
+        poster: IMG(r.poster_path, 'w342'),
+        tmdbUrl: `https://www.themoviedb.org/movie/${r.id}`,
+      })),
+  };
+}
+
+/** Everything TMDB knows about one film. Null when no key is set or the call fails. */
+export async function movieDetails(id, region = process.env.TMDB_REGION || 'IN') {
+  if (!hasTmdb()) return null;
+  const key = `movie:${id}:${region}`;
+  const hit = cacheRead(detailCache, key, MOVIE_TTL_MS);
+  if (hit !== undefined) return hit;
+  try {
+    const json = await tmdb(`/movie/${id}`, { append_to_response: 'credits,watch/providers,recommendations' }, { timeoutMs: 9000 });
+    const value = shapeMovie(json, region);
+    detailCache.set(key, { at: Date.now(), value });
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function shapePerson(json) {
+  const credits = (json.combined_credits?.cast || [])
+    .filter((c) => c.title && c.poster_path)
+    .sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')))
+    .slice(0, 40)
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      character: c.character || null,
+      year: c.release_date ? Number(String(c.release_date).slice(0, 4)) : null,
+      rating: c.vote_average ? Math.round(c.vote_average * 10) / 10 : null,
+      poster: IMG(c.poster_path, 'w185'),
+      tmdbUrl: `https://www.themoviedb.org/movie/${c.id}`,
+    }));
+  return {
+    id: json.id,
+    name: json.name,
+    biography: json.biography || '',
+    knownFor: json.known_for_department || null,
+    birthday: json.birthday || null,
+    deathday: json.deathday || null,
+    placeOfBirth: json.place_of_birth || null,
+    gender: json.gender === 1 ? 'female' : json.gender === 2 ? 'male' : null,
+    popularity: json.popularity ?? null,
+    homepage: json.homepage || null,
+    alsoKnownAs: (json.also_known_as || []).slice(0, 4),
+    profile: IMG(json.profile_path, 'w342'),
+    credits,
+    crewCreditCount: (json.combined_credits?.crew || []).length,
+    tmdbUrl: `https://www.themoviedb.org/person/${json.id}`,
+  };
+}
+
+/** Person details plus their film credits, straight from TMDB. */
+export async function personDetails(id) {
+  if (!hasTmdb()) return null;
+  const key = `person:${id}`;
+  const hit = cacheRead(detailCache, key, PERSON_TTL_MS);
+  if (hit !== undefined) return hit;
+  try {
+    const json = await tmdb(`/person/${id}`, { append_to_response: 'combined_credits' }, { timeoutMs: 9000 });
+    const value = shapePerson(json);
+    detailCache.set(key, { at: Date.now(), value });
+    return value;
+  } catch {
+    return null;
+  }
+}

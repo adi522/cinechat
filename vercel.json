@@ -5,5 +5,9 @@
   "outputDirectory": "dist",
   "functions": {
     "api/*.js": { "maxDuration": 60 }
-  }
+  },
+  "rewrites": [
+    { "source": "/movie/:id", "destination": "/index.html" },
+    { "source": "/person/:id", "destination": "/index.html" }
+  ]
 }

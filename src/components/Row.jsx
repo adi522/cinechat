@@ -1,7 +1,8 @@
 import { useRef } from 'react';
+import { Link } from 'react-router-dom';
 
 /** A horizontal TMDB-style row. Scrolls with the arrow buttons or a swipe. */
-export default function Row({ title, subtitle, movies, onOpen }) {
+export default function Row({ title, subtitle, movies }) {
   const scroller = useRef(null);
   if (!movies || !movies.length) return null;
 
@@ -28,10 +29,9 @@ export default function Row({ title, subtitle, movies, onOpen }) {
       </div>
       <div ref={scroller} className="chat-scroll -mx-1 flex snap-x gap-2.5 overflow-x-auto px-1 pb-2">
         {movies.map((m) => (
-          <button
+          <Link
             key={m.id}
-            type="button"
-            onClick={() => onOpen(m)}
+            to={`/movie/${m.id}`}
             className="group w-[128px] shrink-0 snap-start overflow-hidden rounded-lg border border-white/5 bg-ink-800 text-left transition hover:border-ember-400/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember-400"
           >
             <div className="relative aspect-[2/3] w-full overflow-hidden">
@@ -48,7 +48,7 @@ export default function Row({ title, subtitle, movies, onOpen }) {
             </div>
             <p className="truncate px-2 pt-1.5 text-[11.5px] font-medium text-slate-200">{m.title}</p>
             <p className="truncate px-2 pb-2 text-[10.5px] text-slate-500">{m.year}</p>
-          </button>
+          </Link>
         ))}
       </div>
     </section>

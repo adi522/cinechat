@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 
 function initials(title) {
   return String(title)
@@ -15,14 +16,13 @@ function hue(seed) {
   return h;
 }
 
-export default function MovieCard({ movie, onOpen }) {
+export default function MovieCard({ movie }) {
   const [failed, setFailed] = useState(false);
   const showPoster = movie.poster && !failed;
 
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(movie)}
+    <Link
+      to={`/movie/${movie.id}`}
       className="group relative overflow-hidden rounded-xl border border-white/5 bg-ink-800 text-left transition hover:-translate-y-0.5 hover:border-ember-400/40 hover:shadow-glow focus:outline-none focus-visible:ring-2 focus-visible:ring-ember-400"
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden">
@@ -54,6 +54,6 @@ export default function MovieCard({ movie, onOpen }) {
           {movie.year} · {movie.runtime ? `${movie.runtime} min` : 'runtime n/a'}
         </p>
       </div>
-    </button>
+    </Link>
   );
 }

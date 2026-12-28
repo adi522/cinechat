@@ -20,9 +20,11 @@ export function queryOf(req) {
   return new URL(req.url || '/', 'http://localhost').searchParams;
 }
 
-export function sendJson(res, status, body) {
+export function sendJson(res, status, body, { cache = 'no-store' } = {}) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
+  // TMDB-backed pages are safe to cache at the edge: the data changes slowly and
+  // a stale-while-revalidate window keeps the page fast without going stale-long.
+  res.setHeader('Cache-Control', cache);
   res.end(JSON.stringify(body));
 }
