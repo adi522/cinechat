@@ -213,8 +213,8 @@ export default function Home() {
 
       {debounced && outsideIndex > 0 ? (
         <p className="mt-4 rounded-xl border border-white/5 bg-black/20 px-3 py-2 text-[11.5px] leading-relaxed text-slate-400">
-          {outsideIndex} of these {outsideIndex === 1 ? 'is' : 'are'} from TMDB and outside the chat index. They open normally;
-          the assistant just will not answer about them, and will say so if you ask.
+          {outsideIndex} of these {outsideIndex === 1 ? 'is' : 'are'} from TMDB rather than the local index. They open normally,
+          and the assistant answers about them live from TMDB.
         </p>
       ) : null}
 

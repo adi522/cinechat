@@ -176,7 +176,7 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
             }}
             rows={1}
             maxLength={1200}
-            placeholder="Ask about a film in the index..."
+            placeholder={subject ? `Ask about ${subject.title || subject.name}...` : 'Ask about a film...'}
             className="max-h-24 flex-1 resize-none bg-transparent text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none"
           />
           <button

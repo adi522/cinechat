@@ -150,6 +150,42 @@ the right film, but a vague one ("the plot of a movie about dreams") surfaces
 films that merely repeat the words. The next improvement is field weighting
 (title and cast above overview) before any embedding work.
 
+## Why there are no embeddings
+
+This started as BM25 over a local corpus and it still is, on purpose, with three
+layers above it:
+
+1. **BM25 with field weighting.** A term in the title counts four times, people
+   and keywords twice, the overview once. Free, exact, and it answers "who
+   directed inception" perfectly.
+2. **A just-in-time entity path.** If a question names a film the index does not
+   carry, the film is searched on TMDB and fetched, and the answer is built from
+   the fetched fields, citing that film's TMDB page. That is what makes "tell me
+   about <any film>" work without indexing everything.
+3. **Conversation anchoring.** Follow-ups ("tell me more", "runtime", "who else
+   is in it") resolve to the film or person the conversation is about, carried
+   from the client as an id rather than guessed from prose.
+
+Semantic retrieval was tried twice and dropped both times, and the measurements
+are the reason:
+
+- **A hosted embedding API.** NVIDIA's endpoint refused this account for every
+  embedding model it lists (410 for the retired one, 404 "not found for account"
+  for four others, 400 "DEGRADED function" for the rest). Hugging Face's
+  inference router answered 402: inference credit requires a card on file.
+- **A local model, then a linear map.** `fastembed` with `bge-small-en-v1.5`
+  embeds the whole corpus in about 90 seconds, so building vectors is not the
+  problem. Querying them is: a serverless function cannot run the model that
+  produced them. The provider-free workaround was to fit a ridge regression from
+  bag-of-words into the embedding space (a 6,000-term by 384-dimension map) so the
+  query side is pure arithmetic. On the queries this was supposed to fix it did
+  not clear the bar: "a movie about dreams" returned Dreamgirls, "the one with the
+  spinning top" returned Top Gun, "film about a dream within a dream" returned
+  Eyes Wide Shut. Not good enough to ship, so it is not shipped.
+
+Committing vectors nothing can query would have been dead weight and a worse
+answer in an interview than this paragraph.
+
 ## Running it
 
 Requires Node 20+.

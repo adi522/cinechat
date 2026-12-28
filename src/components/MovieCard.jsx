@@ -49,7 +49,7 @@ export default function MovieCard({ movie }) {
         </span>
         {movie.inIndex === false ? (
           <span
-            title="Found on TMDB. Outside the chat index, so the assistant will not answer about it."
+            title="Not in the local index: opened and answered live from TMDB."
             className="absolute left-2 top-2 rounded-full bg-black/70 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400"
           >
             TMDB

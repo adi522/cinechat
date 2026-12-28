@@ -163,7 +163,9 @@ function MovieView({ data, askAbout }) {
               <a href={movie.tmdbUrl} target="_blank" rel="noreferrer" className="chip text-[11px]">
                 Open on TMDB
               </a>
-              {!inIndex ? <span className="text-[11px] text-amber-300/80">Not in the chat index, so the assistant will not answer about it</span> : null}
+              {!inIndex ? (
+                <span className="text-[11px] text-slate-500">Not in the local index: this page and the assistant answer from TMDB live</span>
+              ) : null}
             </div>
           </div>
         </div>

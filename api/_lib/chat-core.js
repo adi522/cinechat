@@ -1,6 +1,5 @@
 import {
   retrieve,
-  hybridRetrieve,
   getCorpus,
   publicMovie,
   aggregateIntent,
@@ -29,7 +28,6 @@ import { filmById, personDetails, resolveFilm } from './tmdb.js';
 // and the best document clears a floor. Below this, the honest answer is "not
 // in my index" rather than letting the model improvise.
 export const MIN_TOP_SCORE = 1.5;
-const HYBRID_SEMANTIC_FLOOR = 0.45;
 
 function sourcesOf(retrieved) {
   return retrieved.map(({ movie }) => ({
@@ -125,7 +123,6 @@ export async function handleChat({ messages, model = null, models = null, limit 
   // a late refusal has to replace something that is already on screen.
   let streamed = 0;
   let streamBroke = false;
-  let retrieverMode = 'bm25';
   const retrieval = { query: '', terms: [], matched: [], docs: [] };
 
   const finish = (answer, { status = 200, mode, extra = {} } = {}) => ({
@@ -139,7 +136,6 @@ export async function handleChat({ messages, model = null, models = null, limit 
       guardrails: checks,
       retrieval: {
         mode: retrieval.mode || 'none',
-        retriever: retrieverMode,
         query: retrieval.query,
         terms: retrieval.terms,
         matched: retrieval.matched,
@@ -229,20 +225,16 @@ export async function handleChat({ messages, model = null, models = null, limit 
     }
   }
 
-  const found = resolved || fetched || personFilms.length ? { results: [], terms: [], known: [], mode: 'bm25' } : await hybridRetrieve(question, { limit });
-  retrieverMode = found.mode || 'bm25';
+  const found = resolved || fetched || personFilms.length ? { results: [], terms: [], known: [] } : retrieve(question, { limit });
   retrieval.query = question;
   retrieval.terms = found.terms;
   retrieval.matched = found.known;
 
   // A hit only counts when it lands on something that identifies a film
   // (title, genre, person, keyword) and clears the score floor.
-  // Blended scores live on a different scale from raw BM25, so the floor moves
-  // with the retriever rather than pretending one number fits both.
-  const floor = found.mode === 'hybrid' ? HYBRID_SEMANTIC_FLOOR : MIN_TOP_SCORE;
-  const specificHit = found.results.length > 0 && found.results[0].specific && found.results[0].score >= floor;
+  const specificHit = found.results.length > 0 && found.results[0].specific && found.results[0].score >= MIN_TOP_SCORE;
   let docs = found.results;
-  let retrievalMode = found.mode || 'bm25';
+  let retrievalMode = 'bm25';
 
   // Comparisons name two or more films, so retrieve exactly those rather than
   // letting BM25 pick one and lose the other.
