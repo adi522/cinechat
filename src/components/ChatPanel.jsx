@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import AnswerText from './AnswerText.jsx';
-import { CloseIcon, SendIcon, ShieldIcon } from './Icons.jsx';
+import { CloseIcon, SendIcon } from './Icons.jsx';
 
 const SUGGESTIONS = [
   'Compare Inception and Interstellar. Which should I watch first?',
@@ -8,55 +8,6 @@ const SUGGESTIONS = [
   'Who directed Inception and how long is it?',
   'Which film here is rated highest?',
 ];
-
-function GuardrailDetails({ message }) {
-  const checks = message.guardrails || [];
-  if (!checks.length) return null;
-  const fired = checks.filter((c) => c.triggered);
-  return (
-    <details className="mt-2 rounded-lg border border-white/5 bg-black/20 px-2.5 py-1.5 text-[11px] text-slate-400">
-      <summary className="cursor-pointer list-none select-none">
-        <span className="inline-flex items-center gap-1.5">
-          <ShieldIcon className="h-3.5 w-3.5 text-slate-500" />
-          {checks.length} guardrail checks
-          <span className={fired.length ? 'text-ember-400' : 'text-emerald-400'}>{fired.length ? `${fired.length} fired` : 'all passed'}</span>
-        </span>
-      </summary>
-      <ul className="mt-1.5 space-y-1">
-        {checks.map((c) => (
-          <li key={c.name} className="flex items-start gap-1.5">
-            <span className={c.triggered ? 'text-ember-400' : 'text-emerald-500/70'}>{c.triggered ? '▲' : '✓'}</span>
-            <span>
-              <span className="font-mono text-[10.5px] text-slate-300">{c.name}</span>
-              {c.detail ? <span className="text-slate-500"> - {c.detail}</span> : null}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-function RetrievalDetails({ retrieval }) {
-  if (!retrieval || !retrieval.query) return null;
-  const docs = retrieval.docs || [];
-  return (
-    <details className="mt-1.5 rounded-lg border border-white/5 bg-black/20 px-2.5 py-1.5 text-[11px] text-slate-400">
-      <summary className="cursor-pointer list-none select-none">
-        retrieval · {retrieval.mode} · {docs.length} doc{docs.length === 1 ? '' : 's'}
-        {retrieval.matched?.length ? <span className="text-slate-500"> · matched: {retrieval.matched.join(', ')}</span> : null}
-      </summary>
-      <ul className="mt-1.5 space-y-0.5 font-mono text-[10.5px]">
-        {docs.map((d) => (
-          <li key={d.id} className="flex justify-between gap-3">
-            <span className="truncate text-slate-300">{d.title}</span>
-            <span className="shrink-0 text-slate-500">{d.score}</span>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
 
 function Sources({ sources }) {
   if (!sources || !sources.length) return null;
@@ -149,8 +100,6 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error 
                   </div>
                   {m.notice ? <p className="mt-1.5 text-[11px] text-amber-300/80">{m.notice}</p> : null}
                   <Sources sources={m.sources} />
-                  <RetrievalDetails retrieval={m.retrieval} />
-                  <GuardrailDetails message={m} />
                 </>
               )}
             </div>

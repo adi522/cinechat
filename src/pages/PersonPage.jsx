@@ -122,8 +122,16 @@ export default function PersonPage() {
       </section>
 
       {person.credits.length ? (
-        <section className="mt-5">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Filmography</h2>
+        <section className="mt-6" id="films">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-sm font-semibold text-white">
+              Films <span className="font-normal text-slate-500">({person.credits.length})</span>
+            </h2>
+            <span className="text-[10.5px] uppercase tracking-wider text-slate-500">Newest first</span>
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Every credit TMDB lists for them, newest first, with the role they had on it.
+          </p>
           <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
             {person.credits.map((c) => (
               <Link
@@ -139,8 +147,9 @@ export default function PersonPage() {
                   )}
                 </div>
                 <p className="truncate px-2 pt-1.5 text-[11.5px] font-medium text-slate-200">{c.title}</p>
-                <p className="truncate px-2 pb-2 text-[10.5px] text-slate-500">
-                  {[c.year, c.role].filter(Boolean).join(' · ') || 'role unlisted'}
+                <p className="px-2 pb-2 text-[10.5px] text-slate-500">
+                  <span className="text-slate-400">{c.year || 'TBA'}</span>
+                  {c.role ? <span className="block truncate text-slate-500">{c.role}</span> : null}
                 </p>
               </Link>
             ))}

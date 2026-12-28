@@ -196,8 +196,17 @@ function shapePerson(json) {
     byFilm.set(c.id, { ...c, role: c.job || null, credit: 'crew' });
   }
   const credits = [...byFilm.values()]
-    .sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')))
-    .slice(0, 40)
+    // Newest first. Undated credits (announced or in production) go last rather
+    // than sorting as the oldest thing the person ever did.
+    .sort((a, b) => {
+      const da = String(a.release_date || '');
+      const db = String(b.release_date || '');
+      if (!da && !db) return String(a.title).localeCompare(String(b.title));
+      if (!da) return 1;
+      if (!db) return -1;
+      return db.localeCompare(da);
+    })
+    .slice(0, 120)
     .map((c) => ({
       id: c.id,
       title: c.title,
