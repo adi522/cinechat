@@ -300,6 +300,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
   const system = buildSystemPrompt({ context: buildContext(docs), docCount: corpus.movies.length, mode: retrievalMode });
   const history = messages
     .slice(Math.max(0, messages.length - 7), messages.length - 1)
+    .filter((m) => typeof m.content === 'string' && m.content.trim())
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
   const anchorNote = resolved
     ? `The conversation is currently about: ${anchor.map((m) => `${m.title} (${m.year})`).join(', ')}. Resolve references like "this film", "it" or "that one" to that film.\n\n`

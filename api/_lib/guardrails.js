@@ -130,12 +130,18 @@ export function validateRequest(messages) {
   if (messages.length > MAX_TURNS) return { ok: false, error: `at most ${MAX_TURNS} messages per request` };
   for (const m of messages) {
     if (!m || (m.role !== 'user' && m.role !== 'assistant')) return { ok: false, error: 'each message needs role user|assistant' };
-    if (typeof m.content !== 'string') return { ok: false, error: 'each message needs string content' };
+    // A message with no content is dropped by the caller, but a stray one should
+    // never fail the whole request: an empty turn is not an error, it is nothing.
+    if (typeof m.content !== 'string') continue;
     if (m.content.length > MAX_MESSAGE_CHARS) return { ok: false, error: `messages are capped at ${MAX_MESSAGE_CHARS} characters` };
   }
   const last = messages[messages.length - 1];
   if (last.role !== 'user') return { ok: false, error: 'the last message must be from the user' };
-  return { ok: true, question: last.content.trim() };
+  const question = typeof last.content === 'string' ? last.content.trim() : '';
+  if (!question) {
+    return { ok: false, error: "Type a question first - try \"Who directed Inception?\"", empty: true };
+  }
+  return { ok: true, question };
 }
 
 export function leaksPrompt(answer) {

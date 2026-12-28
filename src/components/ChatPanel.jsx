@@ -14,6 +14,14 @@ const CATALOGUE_SUGGESTIONS = [
  * trailer gets no trailer chip, and one with no rating gets no rating chip.
  */
 function suggestionsFor(subject) {
+  if (subject?.kind === 'home' && subject.titles?.length) {
+    // Suggestions taken from the films the page is showing right now.
+    return [
+      ...subject.titles.slice(0, 2).map((title) => ({ label: `Who directed ${title}?`, ask: `Who directed ${title}?` })),
+      { label: `What is ${subject.titles[0]} about?`, ask: `What is ${subject.titles[0]} about?` },
+      { label: 'What should I watch tonight?', ask: 'What should I watch tonight if I want something good?' },
+    ];
+  }
   if (!subject) return CATALOGUE_SUGGESTIONS;
   if (subject.kind === 'film') {
     const title = subject.title;
@@ -99,6 +107,7 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
               I answer from a local index of TMDB data, and from TMDB itself when you name a film the index does not
               carry. Every film I name links to its TMDB page, and I will not invent a plot, a director or a rating.
             </p>
+            <p className="text-[10.5px] uppercase tracking-wider text-slate-600">Try asking</p>
             <div className="space-y-1.5">
               {suggestionsFor(subject).map((item) =>
                 item.href ? (
@@ -123,6 +132,9 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
                 )
               )}
             </div>
+            <p className="pt-1 text-[11px] leading-relaxed text-slate-600">
+              Or type a title, a director, or a mood like "something funny tonight".
+            </p>
           </div>
         )}
 
@@ -175,7 +187,11 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
             }}
             rows={1}
             maxLength={1200}
-            placeholder={subject ? `Ask about ${subject.title || subject.name}...` : 'Ask about a film...'}
+            placeholder={
+              subject && (subject.kind === 'film' || subject.kind === 'person')
+                ? `Ask about ${subject.title || subject.name}...`
+                : 'Ask about a film...'
+            }
             className="max-h-24 flex-1 resize-none bg-transparent text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none"
           />
           <button

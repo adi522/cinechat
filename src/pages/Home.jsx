@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { usePageSubject } from '../App.jsx';
 import MovieCard from '../components/MovieCard.jsx';
 import Row from '../components/Row.jsx';
 import { SearchIcon } from '../components/Icons.jsx';
@@ -70,6 +71,13 @@ export default function Home() {
       cancelled = true;
     };
   }, []);
+
+  // The chat panel suggests from what is actually on the page, not from a fixed list.
+  usePageSubject(
+    rows.trending.length || rows.topRated.length
+      ? { kind: 'home', titles: [...rows.trending, ...rows.topRated].slice(0, 3).map((m) => m.title) }
+      : null
+  );
 
   const genres = useMemo(() => {
     const counts = new Map();

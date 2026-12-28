@@ -46,9 +46,13 @@ export default function App() {
   messagesRef.current = messages;
 
   const ask = useCallback(async (text, focusOverride = null, focusKind = null) => {
+    const question = String(text ?? '').trim();
+    // Nothing typed is not a question: say nothing rather than sending an empty
+    // turn that the API has to reject.
+    if (!question) return;
     setChatError(null);
     const history = messagesRef.current
-      .filter((m) => !m.pending && m.mode !== 'error')
+      .filter((m) => !m.pending && m.mode !== 'error' && typeof m.content === 'string' && m.content.trim())
       .slice(-8)
       .map((m) => ({ role: m.role, content: m.content }));
     // The film the previous answer was about, so "tell me more" has something to
@@ -56,7 +60,7 @@ export default function App() {
     const previous = [...messagesRef.current].reverse().find((m) => m.role === 'assistant' && m.sources?.length);
     // A suggestion tapped on a film or person page already knows its subject.
     const focus = focusOverride || previous?.sources?.[0]?.id || null;
-    const next = [...messagesRef.current, { role: 'user', content: text }, { role: 'assistant', pending: true, content: '' }];
+    const next = [...messagesRef.current, { role: 'user', content: question }, { role: 'assistant', pending: true, content: '' }];
     setMessages(next);
     setBusy(true);
 
@@ -72,7 +76,7 @@ export default function App() {
 
     let replaced = null;
     try {
-      const data = await postChatStream([...history, { role: 'user', content: text }], {
+      const data = await postChatStream([...history, { role: 'user', content: question }], {
         focus,
         focusKind:
           focusKind ||
@@ -93,7 +97,7 @@ export default function App() {
         {
           role: 'assistant',
           ...data,
-          content: data.answer,
+          content: data.answer || '',
           streaming: false,
           pending: false,
           replaced: replaced?.reason || null,
