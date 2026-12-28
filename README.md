@@ -4,7 +4,7 @@ Browse a small TMDB catalogue and ask questions about it. Every answer is retrie
 
 **[Live demo](https://cinechat-phi.vercel.app)** · React + Vite + Tailwind front end · Node serverless API · local BM25 retrieval · OpenRouter or Groq for generation · no embeddings, no vector database, no paid services.
 
-**Generation providers:** a chain, not a switch. `OPENROUTER_API_KEY` first, then `GROQ_API_KEY`, then the offline extractive answerer. If OpenRouter's free models are rate-limited upstream - which happens on a shared free pool - the request falls through to Groq and the answer names the provider and model that actually answered. The header badge and `/api/health` show the whole chain; each answer's badge shows who answered it. At the time of writing the live deployment runs on `OpenRouter -> Groq` with a 99-film TMDB corpus.
+**Generation providers:** a chain, not a switch. `NVIDIA_API_KEY` first, then `GROQ_API_KEY`, then `OPENROUTER_API_KEY`, then the offline extractive answerer. If OpenRouter's free models are rate-limited upstream - which happens on a shared free pool - the request falls through to Groq and the answer names the provider and model that actually answered. The header badge and `/api/health` show the whole chain; each answer's badge shows who answered it. At the time of writing the live deployment runs a 99-film TMDB corpus and reports whichever provider answered each question.
 
 ![CineChat](docs/screenshot.png)
 
@@ -109,7 +109,7 @@ Requires Node 20+.
 npm install
 npm run build:index     # builds api/_lib/corpus.generated.js from data/fixture
 npm run dev             # http://localhost:5173 - UI and /api on the same origin
-npm test                # 61 tests, no keys and no network needed
+npm test                # 65 tests, no keys and no network needed
 ```
 
 **No keys? It still runs.** With `GROQ_API_KEY` unset, the chat endpoint answers with a deterministic extractive answerer over the retrieved documents, and the UI labels the answer "offline extractive". The whole test suite runs in that mode, which is deliberate: the offline path is the baseline that proves the model is not the source of facts.
@@ -118,14 +118,16 @@ npm test                # 61 tests, no keys and no network needed
 
 | Variable | Used by | Notes |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | `/api/chat` | First in the chain. Free models need no card. |
+| `NVIDIA_API_KEY` | `/api/chat` | First in the chain. Model resolved from NVIDIA's `/v1/models` and ranked by family. |
+| `NVIDIA_MODEL` | `/api/chat` | Optional override; blank means auto-pick. |
+| `OPENROUTER_API_KEY` | `/api/chat` | Last in the chain. Free models need no card. |
 | `OPENROUTER_MODEL` | `/api/chat` | Optional. Blank means auto-pick: the app reads OpenRouter's `/models` list, keeps the `:free` entries, and ranks them by a preference list, so it does not break when a free model is retired. |
-| `GROQ_API_KEY` | `/api/chat` | Free tier. Used when no OpenRouter key is set. |
+| `GROQ_API_KEY` | `/api/chat` | Second in the chain. Free tier. |
 | `GROQ_MODEL` | `/api/chat` | Defaults to `openai/gpt-oss-120b`. Note that `llama-3.3-70b-versatile` is not available on every Groq key. |
 | `TMDB_API_KEY` | build + `/api/movie` | Either a v3 API key or a v4 read access token; both shapes are handled. Builds the corpus and rows; at runtime it is only used for watch providers, which are region-specific. |
 | `TMDB_REGION` | `/api/movie` | Watch-provider region, defaults to `IN`. |
 
-Both providers are OpenAI-compatible, so they share one client. Provider-specific details handled for you: OpenRouter gets its attribution headers, resolves a free model from its own `/models` list (so a retired model does not break the app) and retries the next free model on a 404, 429 or 402; gpt-oss models get `reasoning_effort: low` and a larger token budget, because they spend part of it on hidden reasoning tokens; auth failures are not retried. When a provider gives up, the chain moves to the next provider, and only when the whole chain fails does the chat fall back to the offline answerer - saying so, and listing each failure, in the response.
+All three providers are OpenAI-compatible, so they share one client. Provider-specific details handled for you: NVIDIA and OpenRouter both resolve their model from the provider's own `/models` list (so a retired model does not break the app) and retry the next candidate on a 404, 429 or 402; OpenRouter also gets its attribution headers; gpt-oss models get `reasoning_effort: low` and a larger token budget, because they spend part of it on hidden reasoning tokens; auth failures are not retried. When a provider gives up, the chain moves to the next provider, and only when the whole chain fails does the chat fall back to the offline answerer - saying so, and listing each failure, in the response.
 
 The TMDB key is used at **build time**, not request time: the corpus is rebuilt from TMDB (popular + top rated + now playing) during `npm run build`, and that corpus is the single source of truth for both browsing and chat. That is why the page can never show a film the assistant cannot answer about. If the TMDB call fails, the build falls back to the fixture so a deploy never breaks on a rate limit.
 

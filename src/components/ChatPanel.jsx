@@ -13,8 +13,9 @@ const DEMOS = [
 ];
 
 function providerName(provider) {
-  if (provider === 'openrouter') return 'OpenRouter';
+  if (provider === 'nvidia') return 'NVIDIA';
   if (provider === 'groq') return 'Groq';
+  if (provider === 'openrouter') return 'OpenRouter';
   return 'model';
 }
 

@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createGenerator,
+  createGenerationChain,
   describeGeneration,
+  rankNvidiaModels,
+  resolveNvidiaModel,
   rankFreeModels,
   resetModelCache,
   GROQ_DEFAULT_MODEL,
@@ -31,11 +34,67 @@ const json = (obj, status = 200) => ({
   text: async () => JSON.stringify(obj),
 });
 
-test('provider precedence: OpenRouter, then Groq, then offline', async () => {
-  assert.equal(createGenerator({ OPENROUTER_API_KEY: 'or', GROQ_API_KEY: 'gq' }).provider, 'openrouter');
-  assert.equal(createGenerator({ GROQ_API_KEY: 'gq' }).provider, 'groq');
+test('provider chain order: NVIDIA, then Groq, then OpenRouter, then offline', async () => {
+  const all = createGenerationChain({ NVIDIA_API_KEY: 'nv', GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' });
+  assert.deepEqual(all.map((g) => g.provider), ['nvidia', 'groq', 'openrouter']);
+  assert.deepEqual(createGenerationChain({ GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' }).map((g) => g.provider), ['groq', 'openrouter']);
+  assert.equal(createGenerator({ GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' }).provider, 'groq');
   assert.equal(createGenerator({}), null);
   assert.deepEqual(await describeGeneration({}), { mode: 'offline', provider: null, model: null });
+});
+
+test('NVIDIA uses the OpenAI-compatible shape at the NVIDIA base URL', async () => {
+  resetModelCache();
+  const { calls, restore } = stubFetch((call) => {
+    if (call.url.endsWith('/models')) return json({ data: [{ id: 'meta/llama-3.3-70b-instruct' }] });
+    return json({ choices: [{ message: { content: 'from nvidia' } }] });
+  });
+  try {
+    const gen = createGenerator({ NVIDIA_API_KEY: 'nv' });
+    assert.equal(await gen.generate([{ role: 'user', content: 'hi' }]), 'from nvidia');
+    const completion = calls.find((c) => c.url.endsWith('/chat/completions'));
+    assert.equal(completion.url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+    assert.equal(completion.init.headers.Authorization, 'Bearer nv');
+    assert.equal(gen.model, 'meta/llama-3.3-70b-instruct');
+  } finally {
+    restore();
+  }
+});
+
+test('NVIDIA catalogue ranking prefers instruct families and drops non-chat endpoints', () => {
+  const ranked = rankNvidiaModels(['nvidia/embed-qa-4', 'meta/llama-3.1-8b-instruct', 'meta/llama-3.3-70b-instruct', 'mistralai/mixtral-8x7b-instruct']);
+  assert.equal(ranked[0], 'meta/llama-3.3-70b-instruct');
+  assert.ok(!ranked.includes('nvidia/embed-qa-4'));
+});
+
+test('a retired NVIDIA model falls through to the next one', async () => {
+  resetModelCache();
+  const tried = [];
+  const { restore } = stubFetch((call) => {
+    if (call.url.endsWith('/models')) return json({ data: [{ id: 'meta/llama-3.3-70b-instruct' }, { id: 'mistralai/mixtral-8x7b-instruct' }] });
+    tried.push(call.body.model);
+    if (call.body.model === 'meta/llama-3.3-70b-instruct') return json({ error: 'gone' }, 404);
+    return json({ choices: [{ message: { content: 'second nvidia model' } }] });
+  });
+  try {
+    const gen = createGenerator({ NVIDIA_API_KEY: 'nv' });
+    assert.equal(await gen.generate([{ role: 'user', content: 'hi' }]), 'second nvidia model');
+    assert.deepEqual(tried, ['meta/llama-3.3-70b-instruct', 'mistralai/mixtral-8x7b-instruct']);
+  } finally {
+    restore();
+  }
+});
+
+test('health resolves the NVIDIA model when NVIDIA is the only key', async () => {
+  resetModelCache();
+  const { restore } = stubFetch(() => json({ data: [{ id: 'meta/llama-3.3-70b-instruct' }] }));
+  try {
+    const gen = await describeGeneration({ NVIDIA_API_KEY: 'nv' });
+    assert.equal(gen.provider, 'nvidia');
+    assert.equal(gen.model, 'meta/llama-3.3-70b-instruct');
+  } finally {
+    restore();
+  }
 });
 
 test('health reports the model actually resolved, not a guess', async () => {

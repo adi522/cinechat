@@ -110,7 +110,7 @@ export default function App() {
   };
 
   const generation = health?.generation;
-  const nameOf = (p) => (p === 'openrouter' ? 'OpenRouter' : p === 'groq' ? 'Groq' : null);
+  const nameOf = (p) => (p === 'nvidia' ? 'NVIDIA' : p === 'groq' ? 'Groq' : p === 'openrouter' ? 'OpenRouter' : null);
   const chainLabel = generation?.mode === 'live'
     ? [generation.provider, ...(generation.fallbackProviders || [])].map(nameOf).filter(Boolean).join(' \u2192 ')
     : null;

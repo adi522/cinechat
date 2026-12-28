@@ -14,10 +14,24 @@
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const GROQ_BASE = 'https://api.groq.com/openai/v1';
+const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
 
 // Groq: this key does not have llama-3.3-70b-versatile; gpt-oss-120b is the
 // strongest model available on it.
 export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
+
+// NVIDIA's catalogue changes, so the model is resolved from /v1/models at
+// runtime and ranked by family; this constant is only the last resort.
+export const NVIDIA_FALLBACK_MODEL = 'meta/llama-3.3-70b-instruct';
+export const NVIDIA_PREFERRED_PATTERNS = [
+  /llama-3\.3.*70b.*instruct/i,
+  /llama-3\.1.*(70b|405b).*instruct/i,
+  /nemotron.*(70b|49b|340b)/i,
+  /qwen.*(72b|32b|14b)/i,
+  /deepseek.*(chat|r1|v3)/i,
+  /mistral.*(large|medium|small)/i,
+  /gemma.*(27b|9b)/i,
+];
 
 // OpenRouter's free list churns constantly, so the default is resolved at
 // runtime from /models and ranked by family pattern rather than exact ids: an
@@ -40,10 +54,48 @@ const BIG_MODEL = /(550b|405b|120b|72b|70b|34b|32b|31b|27b|26b|22b|14b|13b|12b)/
 
 const MODEL_CACHE_MS = 10 * 60 * 1000;
 let modelCache = { at: 0, ids: [] };
+let nvidiaCache = { at: 0, ids: [] };
 
-/** Test seam: forget the cached free-model list. */
+/** Test seam: forget the cached model lists. */
 export function resetModelCache() {
   modelCache = { at: 0, ids: [] };
+  nvidiaCache = { at: 0, ids: [] };
+}
+
+async function nvidiaModels({ apiKey, timeoutMs = 8000 } = {}) {
+  if (nvidiaCache.ids.length && Date.now() - nvidiaCache.at < MODEL_CACHE_MS) return nvidiaCache.ids;
+  const res = await fetch(`${NVIDIA_BASE}/models`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`NVIDIA /models -> ${res.status}`);
+  const json = await res.json();
+  const ids = (json?.data || []).map((m) => m?.id).filter((id) => typeof id === 'string');
+  nvidiaCache = { at: Date.now(), ids };
+  return ids;
+}
+
+/** NVIDIA catalogue ranked by family, then size; non-chat endpoints dropped. */
+export function rankNvidiaModels(ids) {
+  const usable = ids.filter((m) => !/(embed|rerank|guard|vision-encoder|sd-|flux|whisper|tts)/i.test(m));
+  const ranked = [];
+  for (const pattern of NVIDIA_PREFERRED_PATTERNS) {
+    for (const id of usable) if (!ranked.includes(id) && pattern.test(id)) ranked.push(id);
+  }
+  const big = usable.filter((m) => !ranked.includes(m) && BIG_MODEL.test(m));
+  const rest = usable.filter((m) => !ranked.includes(m) && !big.includes(m));
+  return [...ranked, ...big, ...rest];
+}
+
+export async function resolveNvidiaModel(env = process.env) {
+  if (env.NVIDIA_MODEL) return env.NVIDIA_MODEL;
+  if (!env.NVIDIA_API_KEY) return null;
+  try {
+    const ranked = rankNvidiaModels(await nvidiaModels({ apiKey: env.NVIDIA_API_KEY }));
+    return ranked[0] || NVIDIA_FALLBACK_MODEL;
+  } catch {
+    return NVIDIA_FALLBACK_MODEL;
+  }
 }
 
 async function openrouterFreeModels({ apiKey, timeoutMs = 8000 } = {}) {
@@ -175,6 +227,49 @@ function createOpenRouter({ apiKey, model }) {
   };
 }
 
+function createNvidia({ apiKey, model }) {
+  let chosen = model || null;
+  let lastError = null;
+
+  return {
+    provider: 'nvidia',
+    get model() {
+      return chosen || NVIDIA_FALLBACK_MODEL;
+    },
+    async generate(messages) {
+      let candidates;
+      if (chosen) {
+        candidates = [chosen];
+      } else {
+        try {
+          candidates = rankNvidiaModels(await nvidiaModels({ apiKey })).slice(0, 3);
+        } catch (err) {
+          lastError = err;
+          candidates = [];
+        }
+        if (!candidates.length) candidates = [NVIDIA_FALLBACK_MODEL];
+      }
+      for (const candidate of candidates) {
+        try {
+          const text = await postChatCompletion({
+            baseUrl: NVIDIA_BASE,
+            apiKey,
+            model: candidate,
+            messages,
+            reasoning: candidate.includes('gpt-oss') || candidate.includes('reasoning'),
+          });
+          chosen = candidate;
+          return text;
+        } catch (err) {
+          lastError = err;
+          if (!isRetryable(err)) throw err;
+        }
+      }
+      throw lastError || new Error('NVIDIA returned no usable model');
+    },
+  };
+}
+
 function createGroq({ apiKey, model }) {
   const chosen = model || GROQ_DEFAULT_MODEL;
   return {
@@ -198,27 +293,27 @@ function createGroq({ apiKey, model }) {
  */
 export function createGenerationChain(env = process.env) {
   const chain = [];
-  if (env.OPENROUTER_API_KEY) chain.push(createOpenRouter({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || '' }));
+  if (env.NVIDIA_API_KEY) chain.push(createNvidia({ apiKey: env.NVIDIA_API_KEY, model: env.NVIDIA_MODEL || '' }));
   if (env.GROQ_API_KEY) chain.push(createGroq({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL || '' }));
+  if (env.OPENROUTER_API_KEY) chain.push(createOpenRouter({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || '' }));
   return chain;
 }
 
 export function createGenerator(env = process.env) {
-  if (env.OPENROUTER_API_KEY) {
-    return createOpenRouter({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || '' });
-  }
-  if (env.GROQ_API_KEY) {
-    return createGroq({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL || '' });
-  }
-  return null;
+  return createGenerationChain(env)[0] || null;
 }
 
 /** For /api/health: what generation would be used right now, resolved. */
 export async function describeGeneration(env = process.env) {
   const generator = createGenerator(env);
   if (!generator) return { mode: 'offline', provider: null, model: null };
-  const model = generator.provider === 'openrouter' ? await resolveOpenRouterModel(env) : generator.model;
+  const model =
+    generator.provider === 'openrouter'
+      ? await resolveOpenRouterModel(env)
+      : generator.provider === 'nvidia'
+        ? await resolveNvidiaModel(env)
+        : generator.model;
   return { mode: 'live', provider: generator.provider, model };
 }
 
-export { postChatCompletion, isRetryable, openrouterFreeModels };
+export { postChatCompletion, isRetryable, openrouterFreeModels, nvidiaModels };
