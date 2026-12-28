@@ -105,7 +105,7 @@ Requires Node 20+.
 npm install
 npm run build:index     # builds api/_lib/corpus.generated.js from data/fixture
 npm run dev             # http://localhost:5173 - UI and /api on the same origin
-npm test                # 49 tests, no keys and no network needed
+npm test                # 57 tests, no keys and no network needed
 ```
 
 **No keys? It still runs.** With `GROQ_API_KEY` unset, the chat endpoint answers with a deterministic extractive answerer over the retrieved documents, and the UI labels the answer "offline extractive". The whole test suite runs in that mode, which is deliberate: the offline path is the baseline that proves the model is not the source of facts.
