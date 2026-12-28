@@ -97,6 +97,7 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error 
                 <>
                   <div className="text-slate-200">
                     <AnswerText text={m.content} sources={m.sources} />
+                    {m.streaming ? <span className="ml-0.5 inline-block h-3.5 w-[2px] animate-pulse bg-ember-400 align-middle" aria-hidden /> : null}
                   </div>
                   {m.notice ? <p className="mt-1.5 text-[11px] text-amber-300/80">{m.notice}</p> : null}
                   <Sources sources={m.sources} />

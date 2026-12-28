@@ -21,3 +21,51 @@ export const postChat = (messages) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages }),
   }).then(json);
+
+/**
+ * Same endpoint, streamed. Events are `token` (a text delta), `replace` (the
+ * finished text differs from what was streamed, so swap it out) and `done` (the
+ * full result: sources, mode, provider). Resolves with the `done` payload.
+ */
+export async function postChatStream(messages, { onToken, onReplace } = {}) {
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ messages, stream: true }),
+  });
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let final = null;
+
+  const handle = (chunk) => {
+    const lines = chunk.split('\n');
+    const event = (lines.find((l) => l.startsWith('event:')) || '').slice(6).trim();
+    const raw = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (event === 'token') onToken?.(data.text);
+    else if (event === 'replace') onReplace?.(data);
+    else if (event === 'done') final = data;
+    else if (event === 'error') throw new Error(data.error || 'The answer failed.');
+  };
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let split;
+    while ((split = buffer.indexOf('\n\n')) >= 0) {
+      handle(buffer.slice(0, split));
+      buffer = buffer.slice(split + 2);
+    }
+  }
+  if (buffer.trim()) handle(buffer);
+  if (!final) throw new Error('The stream ended before the answer finished.');
+  return final;
+}

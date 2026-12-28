@@ -11,6 +11,8 @@ import {
 } from './corpus.js';
 import { buildContext, buildSystemPrompt, REFUSALS } from './prompt.js';
 import {
+  checkAbuse,
+  corpusLanguage,
   checkInjection,
   checkOffTopic,
   leaksPrompt,
@@ -41,11 +43,15 @@ function sourcesOf(retrieved) {
  * validate -> injection -> off-topic -> retrieve -> generate -> leak check ->
  * fabrication check -> length cap.
  */
-export async function handleChat({ messages, model = null, models = null, limit = 6 } = {}) {
+export async function handleChat({ messages, model = null, models = null, limit = 6, onToken = null } = {}) {
   const corpus = getCorpus();
   const checks = [];
   let providerName = null;
   let modelUsed = null;
+  // How much text has already gone out to the reader, so the caller knows whether
+  // a late refusal has to replace something that is already on screen.
+  let streamed = 0;
+  let streamBroke = false;
   const retrieval = { query: '', terms: [], matched: [], docs: [] };
 
   const finish = (answer, { status = 200, mode, extra = {} } = {}) => ({
@@ -64,6 +70,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
         matched: retrieval.matched,
         docs: retrieval.docs.map(({ movie, score }) => ({ id: movie.id, title: movie.title, score: Number(score.toFixed(2)) })),
       },
+      streamedChars: streamed,
       ...extra,
     },
   });
@@ -78,6 +85,10 @@ export async function handleChat({ messages, model = null, models = null, limit 
   const injection = checkInjection(question);
   checks.push({ name: 'prompt-injection', triggered: injection.blocked, detail: injection.blocked ? 'input matched an instruction-override pattern' : undefined });
   if (injection.blocked) return finish(REFUSALS.injection, { mode: 'blocked' });
+
+  const abuse = checkAbuse(question, corpus.language);
+  checks.push({ name: 'abuse', triggered: abuse.blocked, detail: abuse.blocked ? `directed abuse: "${abuse.phrase}"` : undefined });
+  if (abuse.blocked) return finish(REFUSALS.abuse, { mode: 'blocked' });
 
   const offTopic = checkOffTopic(question, corpus.domainTerms);
   checks.push({ name: 'off-topic', triggered: offTopic.blocked, detail: offTopic.blocked ? 'request is not about the indexed films' : undefined });
@@ -152,26 +163,50 @@ export async function handleChat({ messages, model = null, models = null, limit 
     const turn = [{ role: 'system', content: system }, ...history, { role: 'user', content: userTurn }];
     for (const generator of chain) {
       try {
-        answer = await generator.generate(turn);
+        if (onToken && typeof generator.stream === 'function') {
+          // Stream this provider. If it breaks before the first token we can still
+          // fall through to the next one; after that, a different model would be a
+          // different answer spliced onto the text already on screen.
+          let text = '';
+          for await (const delta of generator.stream(turn)) {
+            text += delta;
+            streamed += delta.length;
+            onToken(delta);
+          }
+          if (!text.trim()) throw new Error(`${generator.provider} streamed no text`);
+          answer = text;
+        } else {
+          answer = await generator.generate(turn);
+        }
         mode = 'live';
         providerName = generator.provider || null;
         modelUsed = generator.model || null;
         break;
       } catch (err) {
         failures.push(`${generator.provider || 'model'}: ${String(err && err.message).slice(0, 110)}`);
+        if (streamed > 0) {
+          streamBroke = true;
+          break;
+        }
       }
     }
     if (!answer) {
       answer = offlineAnswer(question, docs);
       mode = 'offline-fallback';
       providerName = chain[0].provider || null;
-      notice = `Every model provider failed (${failures.join(' | ')}), so this is the offline extractive answer.`;
+      notice = streamBroke
+        ? `The stream stopped partway (${failures.join(' | ')}), so the text on screen was replaced with the offline extractive answer.`
+        : `Every model provider failed (${failures.join(' | ')}), so this is the offline extractive answer.`;
     }
   } else {
     answer = offlineAnswer(question, docs);
     mode = 'offline';
     notice = 'No model key is set (OPENROUTER_API_KEY or GROQ_API_KEY), so answers are extracted from the retrieved TMDB text instead of generated.';
   }
+
+  const answerAbuse = checkAbuse(answer, corpus.language);
+  checks.push({ name: 'answer-abuse', triggered: answerAbuse.blocked, detail: answerAbuse.blocked ? `directed abuse: "${answerAbuse.phrase}"` : undefined });
+  if (answerAbuse.blocked) return finish(REFUSALS.answerAbuse, { mode: 'blocked' });
 
   const leak = leaksPrompt(answer);
   checks.push({ name: 'prompt-leak', triggered: leak, detail: leak ? 'output contained system-prompt text or the canary' : undefined });

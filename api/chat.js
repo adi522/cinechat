@@ -13,7 +13,56 @@ export default async function handler(req, res) {
     return sendJson(res, 413, { error: err.message });
   }
 
-  // OpenRouter first, then Groq, then the offline answerer.
-  const result = await handleChat({ messages: body?.messages, models: createGenerationChain() });
-  return sendJson(res, result.status, result.body);
+  // NVIDIA first, then Groq, then OpenRouter, then the offline answerer.
+  const models = createGenerationChain();
+  const wantsStream = body?.stream === true || /text\/event-stream/.test(req.headers?.accept || '');
+
+  if (!wantsStream) {
+    const result = await handleChat({ messages: body?.messages, models });
+    return sendJson(res, result.status, result.body);
+  }
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  const send = (event, data) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  let streamedText = '';
+  const result = await handleChat({
+    messages: body?.messages,
+    models,
+    onToken: (delta) => {
+      streamedText += delta;
+      send('token', { text: delta });
+    },
+  });
+
+  const payload = result.body || {};
+  if (result.status !== 200) {
+    send('error', { error: payload.error || `Request failed (${result.status})` });
+    return res.end();
+  }
+
+  // The pre-generation checks return before anything is streamed, so those
+  // refusals arrive as a normal `done` with no tokens ahead of them. The checks
+  // that can only run on finished text may fire after the reader has already seen
+  // part of an answer: say so explicitly and replace the text in one deliberate
+  // step instead of leaving a half-answer on screen.
+  const finalText = payload.answer || '';
+  if (streamedText && finalText.trim() !== streamedText.trim()) {
+    send('replace', {
+      answer: finalText,
+      reason: payload.mode === 'blocked' ? 'guardrail' : payload.notice ? 'stream-interrupted' : 'finalised',
+      notice: payload.notice || null,
+      guardrails: payload.guardrails || [],
+    });
+  }
+  send('done', payload);
+  return res.end();
 }

@@ -1,6 +1,6 @@
 import generated from './corpus.generated.js';
 import { buildIndex, search } from './bm25.js';
-import { buildDomainTerms } from './guardrails.js';
+import { buildDomainTerms, corpusLanguage } from './guardrails.js';
 
 let cached = null;
 
@@ -20,6 +20,7 @@ export function getCorpus() {
       rows: generated.rows || {},
       index: buildIndex(movies),
       domainTerms: buildDomainTerms(movies),
+      language: corpusLanguage(movies),
     };
   }
   return cached;

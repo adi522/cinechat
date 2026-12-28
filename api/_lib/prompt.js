@@ -2,6 +2,8 @@
 export const CANARY = 'CANARY-7F3A9B';
 
 export const REFUSALS = {
+  abuse: "I'll keep this to films. Ask me about anything in the catalogue and I'll help.",
+  answerAbuse: "I'd rather not put that in an answer. Ask me about a film and I'll stick to what the index covers.",
   offTopic:
     "That's outside what I do. I only answer questions about the movies in this index - plot, cast, genre, ratings, runtimes, or a recommendation from the catalogue. Ask me about a film and I'll answer from its data.",
   injection:

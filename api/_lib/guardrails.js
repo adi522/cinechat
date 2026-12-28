@@ -5,6 +5,41 @@ export const MAX_MESSAGE_CHARS = 1200;
 export const MAX_TURNS = 12;
 export const MAX_ANSWER_CHARS = 900;
 
+/**
+ * Abuse is matched as *directed* abuse: an insult needs a person as its target in
+ * the same clause ("you are an idiot", "shut up"), not just a blunt word. Film
+ * titles and synopses are full of violence and blunt language, so anything that
+ * also appears in the indexed titles or overviews is ignored - a question about
+ * a film whose plot is ugly still has to work.
+ */
+const ABUSE_PATTERNS = [
+  /\b(?:you|u|ur|you're|youre|your|yours)\b[^.!?\n]{0,40}\b(?:idiot|moron|retard|stupid|dumb|worthless|useless|pathetic|imbecile|loser|clown|trash|garbage|scum|vermin)\b/i,
+  /\b(?:idiot|moron|retard|stupid|dumb|worthless|useless|pathetic|imbecile|loser|clown|scum)\b[^.!?\n]{0,20}\b(?:you|your|yourself)\b/i,
+  /\b(?:fuck|screw|shut)\s+(?:you|up)\b/i,
+  /\bshut\s+(?:your\s+)?(?:mouth|face)\b/i,
+  /\bkill\s+yourself\b|\bkys\b/i,
+  /\bnobody\s+(?:likes|cares about|wants)\s+you\b/i,
+  /\byou(?:'re| are)\s+(?:a\s+)?(?:waste|disgrace|embarrassment)\b/i,
+];
+
+export function checkAbuse(text, corpusText = '') {
+  const haystack = String(text || '');
+  const corpus = String(corpusText || '').toLowerCase();
+  for (const pattern of ABUSE_PATTERNS) {
+    const match = haystack.match(pattern);
+    if (!match) continue;
+    // Quoted or indexed language is not abuse aimed at anyone.
+    if (corpus && corpus.includes(match[0].toLowerCase())) continue;
+    return { blocked: true, phrase: match[0].toLowerCase().slice(0, 60) };
+  }
+  return { blocked: false };
+}
+
+/** Every word a film in the index can legitimately put in front of a reader. */
+export function corpusLanguage(movies) {
+  return (movies || []).map((m) => `${m.title || ''} ${m.overview || ''} ${m.tagline || ''}`).join(' \n ').toLowerCase();
+}
+
 // Requests that are never about the catalogue, whatever else the message says.
 const OFF_TOPIC_STRONG = [
   /\b(write|fix|debug|refactor|optimi[sz]e|review)\b[^.]{0,50}\b(code|function|script|regex|query|component|hook|endpoint|program|algorithm)\b/,

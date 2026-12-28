@@ -180,6 +180,57 @@ async function postChatCompletion({ baseUrl, apiKey, model, messages, headers = 
   return content;
 }
 
+/**
+ * Same request as postChatCompletion, but asks the provider to stream and yields
+ * text deltas as they arrive. Anything that is not a text delta (role frames,
+ * finish frames, keep-alives) is skipped.
+ */
+export async function* streamChatCompletion({ baseUrl, apiKey, model, messages, headers = {}, timeoutMs = 30000, reasoning = false }) {
+  const res = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, ...headers },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.2,
+      max_tokens: 700,
+      top_p: 0.9,
+      stream: true,
+      ...(reasoning ? { reasoning_effort: 'low' } : {}),
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    const err = new Error(`${model} -> HTTP ${res.status} ${body.slice(0, 200)}`);
+    err.status = res.status;
+    throw err;
+  }
+  if (!res.body) throw new Error(`${model} returned no stream body`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline;
+    while ((newline = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      try {
+        const delta = JSON.parse(data)?.choices?.[0]?.delta?.content;
+        if (delta) yield delta;
+      } catch {
+        // A partial or provider-specific frame: ignore it and keep reading.
+      }
+    }
+  }
+}
+
 function isRetryable(err) {
   // 404 = the model was retired; 429 = rate limited; 402 = out of credit;
   // 503 = overloaded; a timeout means this model is too slow to serve here, so
@@ -236,6 +287,38 @@ function createOpenRouter({ apiKey, model }) {
       }
       throw lastError || new Error('OpenRouter returned no usable model');
     },
+    async *stream(messages) {
+      const candidates = chosen
+        ? [chosen]
+        : rankFreeModels(await openrouterFreeModels({ apiKey }).catch(() => [])).slice(0, 3);
+      const list = candidates.length ? candidates : [OPENROUTER_FALLBACK_MODEL];
+      let emitted = false;
+      for (const candidate of list) {
+        try {
+          for await (const delta of streamChatCompletion({
+            timeoutMs: 25000,
+            baseUrl: OPENROUTER_BASE,
+            apiKey,
+            model: candidate,
+            messages,
+            headers: {
+              'HTTP-Referer': process.env.OPENROUTER_SITE_URL || 'https://github.com/adi522/cinechat',
+              'X-Title': 'CineChat',
+            },
+            reasoning: candidate.includes('gpt-oss'),
+          })) {
+            emitted = true;
+            yield delta;
+          }
+          chosen = candidate;
+          return;
+        } catch (err) {
+          lastError = err;
+          if (emitted || !isRetryable(err)) throw err;
+        }
+      }
+      throw lastError || new Error('OpenRouter returned no usable model');
+    },
   };
 }
 
@@ -282,6 +365,38 @@ function createNvidia({ apiKey, model }) {
       }
       throw lastError || new Error('NVIDIA returned no usable model');
     },
+    async *stream(messages) {
+      // One attempt only when streaming: the reader is waiting, so a provider that
+      // will not start talking must hand over rather than try three models.
+      const candidates = chosen ? [chosen] : rankNvidiaModels(await nvidiaModels({ apiKey }).catch(() => [])).slice(0, 1);
+      const list = candidates.length ? candidates : [NVIDIA_FALLBACK_MODEL];
+      let emitted = false;
+      for (const candidate of list) {
+        try {
+          for await (const delta of streamChatCompletion({
+            // Bounded like the non-streaming path: a provider that will not start
+            // talking must hand over to the next one quickly.
+            timeoutMs: 8000,
+            baseUrl: NVIDIA_BASE,
+            apiKey,
+            model: candidate,
+            messages,
+            reasoning: candidate.includes('gpt-oss') || candidate.includes('reasoning'),
+          })) {
+            emitted = true;
+            yield delta;
+          }
+          chosen = candidate;
+          return;
+        } catch (err) {
+          lastError = err;
+          // Once the reader has seen text, switching models would splice two
+          // different answers together; fail the provider instead.
+          if (emitted || !isRetryable(err)) throw err;
+        }
+      }
+      throw lastError || new Error('NVIDIA returned no usable model');
+    },
   };
 }
 
@@ -293,6 +408,15 @@ function createGroq({ apiKey, model }) {
     generate: (messages) =>
       postChatCompletion({
         timeoutMs: 15000,
+        baseUrl: GROQ_BASE,
+        apiKey,
+        model: chosen,
+        messages,
+        reasoning: chosen.includes('gpt-oss'),
+      }),
+    stream: (messages) =>
+      streamChatCompletion({
+        timeoutMs: 25000,
         baseUrl: GROQ_BASE,
         apiKey,
         model: chosen,
