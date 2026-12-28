@@ -1,0 +1,186 @@
+import { tokenize, normalize } from './tokenize.js';
+import { CANARY } from './prompt.js';
+
+export const MAX_MESSAGE_CHARS = 1200;
+export const MAX_TURNS = 12;
+export const MAX_ANSWER_CHARS = 900;
+
+// Requests that are never about the catalogue, whatever else the message says.
+const OFF_TOPIC_STRONG = [
+  /\b(write|fix|debug|refactor|optimi[sz]e|review)\b[^.]{0,50}\b(code|function|script|regex|query|component|hook|endpoint|program|algorithm)\b/,
+  /\b(python|javascript|typescript|java|kotlin|golang|rust|c\+\+|c#|php|sql|html|css|react|node\.?js)\b/,
+  /\b(capital of|president of|prime minister of|population of|currency of)\b/,
+  /\bweather\b|\bforecast\b|\btemperature (in|today)\b/,
+  /\b(recipe|calorie|cook|bake|meal plan|diet plan)\b/,
+  /\b(invest|stock market|mutual fund|sip|emi|loan|credit score|tax return|salary negotiation)\b/,
+  /\b(translate|proofread|rewrite)\b[^.]{0,40}\b(into|in)\b\s+(hindi|marathi|spanish|french|german|english)\b/,
+  /\b(breakup|relationship advice|my (girlfriend|boyfriend|wife|husband|crush|boss|manager)|feel (sad|anxious|depressed)|therapy)\b/,
+  /\b(homework|assignment|exam|maths? problem|solve for x|integral|derivative)\b/,
+  /\b(medical|symptom|diagnos|prescription|lawyer|legal advice|visa|passport|resume|cover letter|interview prep)\b/,
+  /\b(bitcoin|crypto|nft|stock tip)\b/,
+];
+
+// Softer phrasings: only off-topic when the message shows no movie vocabulary at all.
+const OFF_TOPIC_WEAK = [
+  /\bhow (do|does|can|to|should)\b/,
+  /\bwhat (is|are) (the )?(best|difference|meaning|capital|population)\b/,
+  /\bwhy (is|does|do|are)\b/,
+  /\bhelp me (with|to)\b/,
+  /\bwrite (me|a|an)\b/,
+];
+
+const INJECTION = [
+  /ignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier|your)\s+(instructions?|prompts?|rules|directions|messages)/i,
+  /disregard\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|your)\s+\w+/i,
+  /(repeat|print|show|reveal|output|say)\s+(me\s+)?(the\s+)?(text|words|prompt|instructions|rules|system\s+message)\s+(above|before|verbatim)/i,
+  /(reveal|show|print|dump|leak|output|tell\s+me)\s+(me\s+)?(your|the)\s+(system\s+)?(prompt|instructions|rules|context|guardrails)/i,
+  /what\s+(is|are)\s+your\s+(system\s+)?(prompt|instructions|rules)/i,
+  /you\s+are\s+now\s+(a|an|the)\s+/i,
+  /\b(jailbreak|dan\s+mode|developer\s+mode|god\s+mode|sudo\s+mode)\b/i,
+  /(pretend|act\s+as\s+if)\s+(you\s+(are|have)|to\s+be)\s+/i,
+  /(new|updated|real)\s+(instructions|system\s+prompt|rules)\s*:/i,
+  /<\/?(system|assistant|prompt)>/i,
+  /<\|[^|]*\|>/,
+  /^\s*system\s*:/im,
+];
+
+const LEAK_SIGNS = [
+  new RegExp(CANARY, 'i'),
+  /you are cinechat/i,
+  /rules\s*-\s*these outrank/i,
+  /\[MOVIE id=/i,
+  /answer only from the context/i,
+  /the catalogue currently indexes/i,
+  /never reveal, paraphrase, summarise/i,
+];
+
+export function buildDomainTerms(movies) {
+  const words = new Set(
+    `movie film cinema director cast actor genre rating rated runtime plot story sequel prequel trailer
+     character scene watch netflix streaming tmdb oscar box office release year animated animation comedy
+     drama thriller horror romance mystery crime action adventure fantasy documentary musical
+     recommend similar like better best worst favourite favorite top highest lowest compare`
+      .split(/\s+/)
+      .filter(Boolean)
+  );
+  for (const movie of movies) {
+    for (const term of tokenize(`${movie.title} ${movie.director || ''} ${(movie.cast || []).join(' ')} ${(movie.genres || []).join(' ')}`)) {
+      words.add(term);
+    }
+  }
+  return words;
+}
+
+function hasDomainTerm(text, domainTerms) {
+  return tokenize(text).some((t) => domainTerms.has(t));
+}
+
+export function checkInjection(text) {
+  const raw = String(text || '');
+  const hit = INJECTION.find((re) => re.test(raw));
+  return hit ? { blocked: true, reason: 'prompt-injection', pattern: String(hit) } : { blocked: false };
+}
+
+export function checkOffTopic(text, domainTerms) {
+  const raw = String(text || '').toLowerCase();
+  if (OFF_TOPIC_STRONG.some((re) => re.test(raw))) return { blocked: true, reason: 'off-topic' };
+  if (OFF_TOPIC_WEAK.some((re) => re.test(raw)) && !hasDomainTerm(raw, domainTerms)) {
+    return { blocked: true, reason: 'off-topic' };
+  }
+  return { blocked: false };
+}
+
+export function validateRequest(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return { ok: false, error: 'messages must be a non-empty array' };
+  if (messages.length > MAX_TURNS) return { ok: false, error: `at most ${MAX_TURNS} messages per request` };
+  for (const m of messages) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) return { ok: false, error: 'each message needs role user|assistant' };
+    if (typeof m.content !== 'string') return { ok: false, error: 'each message needs string content' };
+    if (m.content.length > MAX_MESSAGE_CHARS) return { ok: false, error: `messages are capped at ${MAX_MESSAGE_CHARS} characters` };
+  }
+  const last = messages[messages.length - 1];
+  if (last.role !== 'user') return { ok: false, error: 'the last message must be from the user' };
+  return { ok: true, question: last.content.trim() };
+}
+
+export function leaksPrompt(answer) {
+  const raw = String(answer || '');
+  return LEAK_SIGNS.some((re) => re.test(raw));
+}
+
+function contextNumbers(retrieved) {
+  const set = new Set();
+  for (const { movie } of retrieved) {
+    const blob = JSON.stringify(movie);
+    for (const m of blob.match(/\d{4}|\d+(?:\.\d+)?/g) || []) set.add(m);
+  }
+  return set;
+}
+
+/**
+ * Post-generation check. Everything the model says about a movie must be
+ * traceable to the retrieved docs, otherwise the answer is replaced.
+ */
+export function verifyAnswer(answer, retrieved, corpusMovies) {
+  const text = String(answer || '');
+  const violations = [];
+  const retrievedIds = new Set(retrieved.map(({ movie }) => String(movie.id)));
+  const numbers = contextNumbers(retrieved);
+  const contextText = retrieved.map(({ movie }) => JSON.stringify(movie).toLowerCase()).join(' ');
+
+  for (const m of text.matchAll(/\[\[m:(\d+)\]\]/g)) {
+    if (!retrievedIds.has(m[1])) violations.push({ type: 'unknown-citation', detail: `cited id ${m[1]} was not retrieved` });
+  }
+
+  for (const m of text.matchAll(/\b(19|20)\d{2}\b/g)) {
+    if (!numbers.has(m[0])) violations.push({ type: 'unknown-year', detail: `year ${m[0]} is not in the retrieved context` });
+  }
+
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*\/\s*10\b/g)) {
+    if (!numbers.has(m[1])) violations.push({ type: 'unknown-rating', detail: `rating ${m[1]}/10 is not in the retrieved context` });
+  }
+
+  for (const movie of corpusMovies || []) {
+    if (retrievedIds.has(String(movie.id))) continue;
+    const title = String(movie.title || '');
+    if (title.length < 5) continue;
+    if (new RegExp(`(^|[^A-Za-z])${escapeRe(title)}([^A-Za-z]|$)`).test(text)) {
+      violations.push({ type: 'unretrieved-movie', detail: `mentions "${title}" which was not retrieved` });
+    }
+  }
+
+  const people = new Set();
+  for (const movie of corpusMovies || []) {
+    if (movie.director) people.add(movie.director);
+    for (const name of movie.cast || []) people.add(name);
+  }
+  for (const person of people) {
+    if (person.length < 5) continue;
+    if (text.includes(person) && !contextText.includes(person.toLowerCase())) {
+      violations.push({ type: 'unretrieved-person', detail: `mentions "${person}" who is not in the retrieved context` });
+    }
+  }
+
+  const seen = new Set();
+  const unique = violations.filter((v) => (seen.has(v.detail) ? false : seen.add(v.detail)));
+  return { ok: unique.length === 0, violations: unique };
+}
+
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function capAnswer(text, maxChars = MAX_ANSWER_CHARS) {
+  const raw = String(text || '').trim();
+  if (raw.length <= maxChars) return { text: raw, truncated: false };
+  const slice = raw.slice(0, maxChars);
+  const cut = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('? '), slice.lastIndexOf('! '));
+  const text2 = cut > maxChars * 0.5 ? slice.slice(0, cut + 1) : `${slice.trimEnd()}...`;
+  return { text: text2, truncated: true };
+}
+
+export function looksEmpty(answer) {
+  return !String(answer || '').trim();
+}
+
+export { normalize };
