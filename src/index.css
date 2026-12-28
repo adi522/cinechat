@@ -1,0 +1,23 @@
+@import './styles/extra.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; }
+  body { @apply bg-ink-900 text-slate-200 font-sans; }
+  ::selection { background: rgba(247, 185, 85, 0.3); }
+}
+
+@layer components {
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300 transition hover:border-ember-400/40 hover:text-ember-400;
+  }
+  .chip-active {
+    @apply border-ember-400/60 bg-ember-400/10 text-ember-400;
+  }
+  .card-surface {
+    @apply rounded-2xl border border-white/5 bg-ink-800/80;
+  }
+}
