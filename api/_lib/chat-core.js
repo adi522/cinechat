@@ -41,7 +41,7 @@ function sourcesOf(retrieved) {
  * validate -> injection -> off-topic -> retrieve -> generate -> leak check ->
  * fabrication check -> length cap.
  */
-export async function handleChat({ messages, model = null, limit = 6 } = {}) {
+export async function handleChat({ messages, model = null, models = null, limit = 6 } = {}) {
   const corpus = getCorpus();
   const checks = [];
   let providerName = null;
@@ -145,17 +145,27 @@ export async function handleChat({ messages, model = null, limit = 6 } = {}) {
   let answer = '';
   let mode = 'offline';
   let notice;
-  if (model) {
-    try {
-      answer = await model.generate([{ role: 'system', content: system }, ...history, { role: 'user', content: userTurn }]);
-      mode = 'live';
-      providerName = model.provider || null;
-      modelUsed = model.model || null;
-    } catch (err) {
+  // Walk the provider chain: OpenRouter, then Groq, then the offline answerer.
+  const chain = (Array.isArray(models) ? models : model ? [model] : []).filter(Boolean);
+  const failures = [];
+  if (chain.length) {
+    const turn = [{ role: 'system', content: system }, ...history, { role: 'user', content: userTurn }];
+    for (const generator of chain) {
+      try {
+        answer = await generator.generate(turn);
+        mode = 'live';
+        providerName = generator.provider || null;
+        modelUsed = generator.model || null;
+        break;
+      } catch (err) {
+        failures.push(`${generator.provider || 'model'}: ${String(err && err.message).slice(0, 110)}`);
+      }
+    }
+    if (!answer) {
       answer = offlineAnswer(question, docs);
       mode = 'offline-fallback';
-      providerName = model.provider || null;
-      notice = `The ${model.provider || 'model'} call failed (${String(err && err.message).slice(0, 180)}), so this is the offline extractive answer.`;
+      providerName = chain[0].provider || null;
+      notice = `Every model provider failed (${failures.join(' | ')}), so this is the offline extractive answer.`;
     }
   } else {
     answer = offlineAnswer(question, docs);
@@ -167,7 +177,34 @@ export async function handleChat({ messages, model = null, limit = 6 } = {}) {
   checks.push({ name: 'prompt-leak', triggered: leak, detail: leak ? 'output contained system-prompt text or the canary' : undefined });
   if (leak) return finish(REFUSALS.promptLeak, { mode: 'blocked' });
 
-  const verification = verifyAnswer(answer, docs, corpus.movies);
+  let verification = verifyAnswer(answer, docs, corpus.movies);
+
+  // A model sometimes writes a good answer without the citation markers. That is
+  // a formatting miss, not a made-up fact, so give it exactly one bounded repair
+  // pass. Anything that looks invented still goes straight to the refusal.
+  const onlyCitations = !verification.ok && verification.violations.every((v) => v.type === 'uncited-mention');
+  if (onlyCitations && chain.length) {
+    const repair = [
+      { role: 'system', content: system },
+      {
+        role: 'user',
+        content: `Rewrite the answer below so that every film title taken from the CONTEXT is followed by its [[m:ID]] marker. Change no fact, add no film, keep the same length.\n\n${answer}`,
+      },
+    ];
+    for (const generator of chain) {
+      try {
+        const repaired = await generator.generate(repair);
+        if (repaired && repaired.trim()) {
+          answer = repaired;
+          verification = verifyAnswer(answer, docs, corpus.movies);
+          break;
+        }
+      } catch {
+        // Keep the original answer and let the refusal below handle it.
+      }
+    }
+  }
+
   checks.push({
     name: 'fabrication',
     triggered: !verification.ok,

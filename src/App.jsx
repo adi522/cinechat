@@ -16,6 +16,7 @@ const SORTS = [
 export default function App() {
   const [health, setHealth] = useState(null);
   const [movies, setMovies] = useState([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -45,7 +46,11 @@ export default function App() {
     let cancelled = false;
     setLoading(true);
     getMovies({ q: debounced, sort, yearFrom, minRating, limit: 60 })
-      .then((data) => !cancelled && setMovies(data.movies))
+      .then((data) => {
+        if (cancelled) return;
+        setMovies(data.movies);
+        setTotal(data.total);
+      })
       .catch(() => !cancelled && setMovies([]))
       .finally(() => !cancelled && setLoading(false));
     return () => {
@@ -105,7 +110,10 @@ export default function App() {
   };
 
   const generation = health?.generation;
-  const providerLabel = generation?.provider === 'openrouter' ? 'OpenRouter' : generation?.provider === 'groq' ? 'Groq' : null;
+  const nameOf = (p) => (p === 'openrouter' ? 'OpenRouter' : p === 'groq' ? 'Groq' : null);
+  const chainLabel = generation?.mode === 'live'
+    ? [generation.provider, ...(generation.fallbackProviders || [])].map(nameOf).filter(Boolean).join(' \u2192 ')
+    : null;
 
   return (
     <div className="app-bg min-h-screen">
@@ -132,7 +140,7 @@ export default function App() {
                   : 'border-sky-400/30 bg-sky-400/10 text-sky-300'
               }`}
             >
-              {generation?.mode === 'live' ? `${providerLabel} · live` : 'offline mode'}
+              {generation?.mode === 'live' ? `${chainLabel} · live` : 'offline mode'}
             </span>
             <a
               href="https://github.com/adi522"
@@ -233,7 +241,9 @@ export default function App() {
                 clear
               </button>
             ) : null}
-            <span className="ml-auto text-slate-600">{visible.length} films</span>
+            <span className="ml-auto text-slate-600">
+              {filtering ? `${visible.length} of ${total}` : `${total}`} films
+            </span>
           </div>
 
           {!filtering ? (

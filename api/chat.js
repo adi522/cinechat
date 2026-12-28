@@ -1,5 +1,5 @@
 import { handleChat } from './_lib/chat-core.js';
-import { createGenerator } from './_lib/providers.js';
+import { createGenerationChain } from './_lib/providers.js';
 import { readJsonBody, sendJson } from './_lib/http.js';
 
 export default async function handler(req, res) {
@@ -13,8 +13,7 @@ export default async function handler(req, res) {
     return sendJson(res, 413, { error: err.message });
   }
 
-  // OpenRouter if configured, else Groq, else null (offline answerer).
-  const generator = createGenerator();
-  const result = await handleChat({ messages: body?.messages, model: generator });
+  // OpenRouter first, then Groq, then the offline answerer.
+  const result = await handleChat({ messages: body?.messages, models: createGenerationChain() });
   return sendJson(res, result.status, result.body);
 }

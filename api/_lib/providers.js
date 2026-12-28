@@ -191,6 +191,18 @@ function createGroq({ apiKey, model }) {
   };
 }
 
+/**
+ * Generation chain in priority order: OpenRouter first, then Groq. The chat
+ * layer walks it, so one provider being rate-limited does not drop the answer
+ * to the offline extractive path while the other is healthy.
+ */
+export function createGenerationChain(env = process.env) {
+  const chain = [];
+  if (env.OPENROUTER_API_KEY) chain.push(createOpenRouter({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || '' }));
+  if (env.GROQ_API_KEY) chain.push(createGroq({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL || '' }));
+  return chain;
+}
+
 export function createGenerator(env = process.env) {
   if (env.OPENROUTER_API_KEY) {
     return createOpenRouter({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || '' });
