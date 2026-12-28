@@ -160,6 +160,10 @@ export function verifyAnswer(answer, retrieved, corpusMovies) {
   const text = String(answer || '');
   const violations = [];
   const retrievedIds = new Set(retrieved.map(({ movie }) => String(movie.id)));
+  // Two films can share a title ("The Debut" exists several times in the corpus).
+  // If the title itself was retrieved, mentioning it is grounded, whichever id
+  // the reader happens to have in mind.
+  const retrievedTitles = new Set(retrieved.map(({ movie }) => String(movie.title || '').toLowerCase()));
   const numbers = contextNumbers(retrieved);
   const contextText = retrieved.map(({ movie }) => JSON.stringify(movie).toLowerCase()).join(' ');
 
@@ -180,6 +184,10 @@ export function verifyAnswer(answer, retrieved, corpusMovies) {
   for (const movie of corpusMovies || []) {
     if (retrievedIds.has(String(movie.id))) continue;
     const title = String(movie.title || '');
+    // Also skip a title that sits inside a longer retrieved one: "The Debut" is a
+    // film in the corpus, and it appears inside "K-POP: The Debut".
+    const lowerTitle = title.toLowerCase();
+    if ([...retrievedTitles].some((t) => t.includes(lowerTitle))) continue;
     const words = title.trim().split(/\s+/);
     if (title.length < 6) continue;
     // A one-word title has to be long enough to be a title rather than a word.

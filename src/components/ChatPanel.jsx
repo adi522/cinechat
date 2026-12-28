@@ -2,12 +2,47 @@ import { useEffect, useRef, useState } from 'react';
 import AnswerText from './AnswerText.jsx';
 import { CloseIcon, SendIcon } from './Icons.jsx';
 
-const SUGGESTIONS = [
+const CATALOGUE_SUGGESTIONS = [
   'Compare Inception and Interstellar. Which should I watch first?',
   'What should I watch tonight if I want something funny?',
   'Who directed Inception and how long is it?',
   'Which film here is rated highest?',
 ];
+
+/**
+ * Suggestions are built from what the page actually holds: a film with no
+ * trailer gets no trailer chip, and one with no rating gets no rating chip.
+ */
+function suggestionsFor(subject) {
+  if (!subject) return CATALOGUE_SUGGESTIONS;
+  if (subject.kind === 'film') {
+    const title = subject.title;
+    const list = [
+      { label: `Who directed ${title}?`, ask: `Who directed ${title}?` },
+      { label: 'How long is it?', ask: `How long is ${title}?` },
+      { label: "Who's in the cast?", ask: `Who is in the cast of ${title}?` },
+      { label: 'What is it about?', ask: `What is ${title} about?` },
+      { label: 'Where can I watch it?', ask: `Where can I watch ${title}?` },
+    ];
+    if (subject.rating) list.push({ label: 'What is it rated?', ask: `What is the rating of ${title}?` });
+    if (subject.trailerUrl) list.push({ label: 'Watch the trailer', href: subject.trailerUrl });
+    return list;
+  }
+  if (subject.kind === 'person') {
+    const name = subject.name;
+    return [
+      { label: `Which films is ${name} in?`, ask: `Which films is ${name} in?` },
+      { label: `What is ${name} known for?`, ask: `What is ${name} known for?` },
+    ];
+  }
+  return CATALOGUE_SUGGESTIONS;
+}
+
+function headingFor(subject) {
+  if (subject?.kind === 'film') return `Ask about ${subject.title}`;
+  if (subject?.kind === 'person') return `Ask about ${subject.name}`;
+  return 'Ask the catalogue';
+}
 
 function Sources({ sources }) {
   if (!sources || !sources.length) return null;
@@ -22,7 +57,7 @@ function Sources({ sources }) {
   );
 }
 
-export default function ChatPanel({ open, onClose, messages, busy, onAsk, error }) {
+export default function ChatPanel({ open, onClose, messages, busy, onAsk, error, subject = null }) {
   const [draft, setDraft] = useState('');
   const scrollRef = useRef(null);
 
@@ -47,7 +82,7 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error 
     >
       <header className="flex items-center justify-between border-b border-white/5 px-4 py-3">
         <div>
-          <h2 className="text-sm font-semibold text-white">Ask the catalogue</h2>
+          <h2 className="truncate text-sm font-semibold text-white">{headingFor(subject)}</h2>
           <p className="text-[11px] text-slate-500">Answers come only from the indexed TMDB text</p>
         </div>
         <div className="flex items-center gap-2">
@@ -66,16 +101,28 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error 
               something I say so instead of guessing.
             </p>
             <div className="space-y-1.5">
-              {SUGGESTIONS.map((label) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => submit(label)}
-                  className="block w-full rounded-lg border border-white/5 bg-white/[0.03] px-3 py-2 text-left text-xs text-slate-300 transition hover:border-ember-400/40 hover:text-white"
-                >
-                  {label}
-                </button>
-              ))}
+              {suggestionsFor(subject).map((item) =>
+                item.href ? (
+                  <a
+                    key={item.label}
+                    href={item.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block w-full rounded-lg border border-ember-400/30 bg-ember-400/[0.08] px-3 py-2 text-left text-xs text-ember-400 transition hover:border-ember-400/60"
+                  >
+                    {item.label}
+                  </a>
+                ) : (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => onAsk(item.ask, subject?.id)}
+                    className="block w-full rounded-lg border border-white/5 bg-white/[0.03] px-3 py-2 text-left text-xs text-slate-300 transition hover:border-ember-400/40 hover:text-white"
+                  >
+                    {item.label}
+                  </button>
+                )
+              )}
             </div>
           </div>
         )}

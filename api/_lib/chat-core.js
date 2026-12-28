@@ -23,6 +23,7 @@ import {
   MAX_MESSAGE_CHARS,
 } from './guardrails.js';
 import { offlineAnswer } from './offline-answer.js';
+import { filmById, personDetails, resolveFilm } from './tmdb.js';
 
 // Retrieval is only trusted when enough of the query is actually in the index
 // and the best document clears a floor. Below this, the honest answer is "not
@@ -115,7 +116,7 @@ export function anchorFromHistory(messages, corpus) {
   return [];
 }
 
-export async function handleChat({ messages, model = null, models = null, limit = 6, onToken = null, focus = null } = {}) {
+export async function handleChat({ messages, model = null, models = null, limit = 6, onToken = null, focus = null, focusKind = null } = {}) {
   const corpus = getCorpus();
   const checks = [];
   let providerName = null;
@@ -186,7 +187,49 @@ export async function handleChat({ messages, model = null, models = null, limit 
   });
   if (offTopic.blocked && !resolved) return finish(REFUSALS.offTopic, { mode: 'blocked' });
 
-  const found = resolved ? { results: [], terms: [], known: [], mode: 'bm25' } : await hybridRetrieve(question, { limit });
+  // A question that names a film the index does not carry is answered from TMDB
+  // instead of refused: search the title, fetch the film, and ground the answer
+  // in the fetched fields. The index stays the source for mood questions.
+  let fetched = null;
+  // A question that came from a film page carries that film's id, so it is
+  // resolved exactly instead of being searched for by its words.
+  const focusedMovie =
+    !resolved && focus && focusKind !== 'person'
+      ? corpus.byId.get(String(focus)) || (await filmById(focus).catch(() => null))
+      : null;
+  if (focusedMovie) fetched = focusedMovie;
+  // A question asked from a person page is about that person's films.
+  let personFilms = [];
+  if (!resolved && !fetched && focus && focusKind === 'person') {
+    const person = await personDetails(focus).catch(() => null);
+    if (person) {
+      personFilms = person.credits
+        .slice(0, 6)
+        .map((c) => corpus.byId.get(String(c.id)))
+        .filter(Boolean);
+      if (!personFilms.length) {
+        const fetchedFilms = await Promise.all(person.credits.slice(0, 3).map((c) => filmById(c.id).catch(() => null)));
+        personFilms = fetchedFilms.filter(Boolean);
+      }
+    }
+  }
+  const namedUpFront = resolved || fetched || personFilms.length ? [] : matchTitles(question, corpus.movies);
+  if (!resolved && !fetched && namedUpFront.length === 0) {
+    const candidate = question
+      .replace(/^(tell me about|what about|how about|info on|details for)\s+/i, '')
+      .replace(/^(which films is|which movies is|what is|who is)\s+/i, '')
+      .replace(/\s+(in|known for)\??$/i, '')
+      .replace(/^(who directed|who is in the cast of|who is the director of|who's in|what is the rating of|how long is|where can i watch)\s+/i, '')
+      .replace(/[?.!]+$/, '')
+      .trim();
+    if (candidate && candidate.split(/\s+/).length <= 8 && !/\b(watch|recommend|tonight|funny|similar|mood)\b/i.test(candidate)) {
+      const hit = await resolveFilm(candidate).catch(() => null);
+      const sharesWord = hit && candidate.toLowerCase().split(/\s+/).some((w) => w.length > 3 && hit.title.toLowerCase().includes(w));
+      if (hit && sharesWord) fetched = hit;
+    }
+  }
+
+  const found = resolved || fetched || personFilms.length ? { results: [], terms: [], known: [], mode: 'bm25' } : await hybridRetrieve(question, { limit });
   retrieverMode = found.mode || 'bm25';
   retrieval.query = question;
   retrieval.terms = found.terms;
@@ -211,6 +254,12 @@ export async function handleChat({ messages, model = null, models = null, limit 
   if (resolved) {
     docs = anchor.map((movie) => ({ movie, score: 0, matched: [], specific: true }));
     retrievalMode = 'follow-up';
+  } else if (fetched) {
+    docs = [{ movie: fetched, score: 1, matched: [], specific: true }];
+    retrievalMode = 'jit';
+  } else if (personFilms.length) {
+    docs = personFilms.map((movie) => ({ movie, score: 1, matched: [], specific: true }));
+    retrievalMode = 'person';
   } else if (isComparison) {
     docs = named.slice(0, 3).map((movie) => ({ movie, score: 0, matched: [], specific: true }));
     retrievalMode = 'comparison';
@@ -233,7 +282,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
 
   retrieval.docs = docs;
   retrieval.mode = retrievalMode;
-  const usedComputedSlice = ['comparison', 'recommendation', 'aggregate', 'follow-up'].includes(retrievalMode);
+  const usedComputedSlice = ['comparison', 'recommendation', 'aggregate', 'follow-up', 'jit', 'person'].includes(retrievalMode);
   checks.push({
     name: 'retrieval-coverage',
     triggered: !specificHit && !usedComputedSlice,
@@ -242,8 +291,18 @@ export async function handleChat({ messages, model = null, models = null, limit 
       : `${docs.length} docs, top score ${docs[0] ? docs[0].score.toFixed(2) : '0'}, specific hit: ${specificHit}`,
   });
   if (!specificHit && !usedComputedSlice) {
-    retrieval.docs = [];
-    return finish(REFUSALS.emptyRetrieval(corpus.movies.length), { mode: 'blocked' });
+    // Last resort before refusing: ask TMDB whether anything matches the whole
+    // question. Only a genuine miss on both sides produces a refusal.
+    const fallback = await resolveFilm(question).catch(() => null);
+    if (fallback) {
+      docs = [{ movie: fallback, score: 1, matched: [], specific: true }];
+      retrieval.docs = docs;
+      retrieval.mode = 'jit';
+      retrievalMode = 'jit';
+    } else {
+      retrieval.docs = [];
+      return finish(REFUSALS.emptyRetrieval(corpus.movies.length), { mode: 'blocked' });
+    }
   }
 
   const system = buildSystemPrompt({ context: buildContext(docs), docCount: corpus.movies.length, mode: retrievalMode });

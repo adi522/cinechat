@@ -27,11 +27,11 @@ export const postChat = (messages) =>
  * finished text differs from what was streamed, so swap it out) and `done` (the
  * full result: sources, mode, provider). Resolves with the `done` payload.
  */
-export async function postChatStream(messages, { onToken, onReplace, focus = null } = {}) {
+export async function postChatStream(messages, { onToken, onReplace, focus = null, focusKind = null } = {}) {
   const res = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ messages, stream: true, ...(focus ? { focus } : {}) }),
+    body: JSON.stringify({ messages, stream: true, ...(focus ? { focus, focusKind } : {}) }),
   });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));

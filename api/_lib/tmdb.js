@@ -338,3 +338,74 @@ export async function searchTmdb(query) {
   searchCache.set(key, { at: Date.now(), value });
   return value;
 }
+
+
+/**
+ * Just-in-time film lookup: TMDB's own search, then that film's details.
+ * Used when a question names a film the index does not carry, so the answer is
+ * grounded in fetched fields rather than in whatever the model remembers.
+ */
+export async function resolveFilm(query) {
+  if (!hasTmdb() || !query) return null;
+  const key = `resolve:${String(query).toLowerCase()}`;
+  const hit = cacheRead(detailCache, key, MOVIE_TTL_MS);
+  if (hit !== undefined) return hit;
+  try {
+    const search = await tmdb('/search/movie', { query, include_adult: 'false', page: 1 });
+    const best = (search.results || []).filter((r) => r.title).sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
+    if (!best) return null;
+    const details = await tmdb(`/movie/${best.id}`, { append_to_response: 'credits,keywords,videos,watch/providers' });
+    const shaped = shapeMovie(details, process.env.TMDB_REGION || 'IN');
+    // A corpus-shaped object so retrieval, citations and prompts treat a fetched
+    // film exactly like an indexed one.
+    const movie = {
+      id: shaped.id,
+      title: shaped.title,
+      year: shaped.summary.year,
+      releaseDate: shaped.releaseDate,
+      runtime: shaped.runtime,
+      rating: shaped.rating,
+      votes: shaped.voteCount || 0,
+      originalLanguage: shaped.originalLanguage || 'en',
+      genres: shaped.genres,
+      tagline: shaped.tagline,
+      overview: shaped.overview,
+      director: (details.credits?.crew || []).filter((c) => c.job === 'Director').map((c) => c.name).join(', ') || '',
+      cast: (shaped.cast || []).slice(0, 6).map((c) => c.name),
+      keywords: (details.keywords?.keywords || []).map((k) => k.name).slice(0, 10),
+      posterPath: null,
+      fetched: true,
+    };
+    detailCache.set(key, { at: Date.now(), value: movie });
+    return movie;
+  } catch {
+    return null;
+  }
+}
+
+
+/** A film fetched by id, for questions that come from a film page. */
+export async function filmById(id) {
+  if (!hasTmdb() || !id) return null;
+  const details = await movieDetails(id, process.env.TMDB_REGION || 'IN');
+  if (!details) return null;
+  const hit = await tmdb(`/movie/${id}`, { append_to_response: 'credits,keywords' }).catch(() => null);
+  return {
+    id: details.id,
+    title: details.title,
+    year: details.summary.year,
+    releaseDate: details.releaseDate,
+    runtime: details.runtime,
+    rating: details.rating,
+    votes: details.voteCount || 0,
+    originalLanguage: details.originalLanguage || 'en',
+    genres: details.genres,
+    tagline: details.tagline,
+    overview: details.overview,
+    director: (hit?.credits?.crew || []).filter((c) => c.job === 'Director').map((c) => c.name).join(', ') || '',
+    cast: (details.cast || []).slice(0, 6).map((c) => c.name),
+    keywords: (hit?.keywords?.keywords || []).map((k) => k.name).slice(0, 10),
+    posterPath: null,
+    fetched: true,
+  };
+}

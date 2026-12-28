@@ -7,10 +7,22 @@ import PersonPage from './pages/PersonPage.jsx';
 import { ChatIcon, FilmIcon } from './components/Icons.jsx';
 import { postChatStream } from './lib/api.js';
 
-const ChatContext = createContext({ ask: () => {}, askAbout: () => {} });
+const ChatContext = createContext({ ask: () => {}, askAbout: () => {}, setSubject: () => {} });
 
 /** Any page can put a question to the assistant without owning the chat state. */
 export const useChat = () => useContext(ChatContext);
+
+/**
+ * A page tells the chat what it is showing, so the panel's heading and its
+ * suggestions follow the page instead of staying catalogue-level everywhere.
+ */
+export function usePageSubject(subject) {
+  const { setSubject } = useContext(ChatContext);
+  useEffect(() => {
+    setSubject(subject || null);
+    return () => setSubject(null);
+  }, [JSON.stringify(subject), setSubject]);
+}
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -25,10 +37,15 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [busy, setBusy] = useState(false);
   const [chatError, setChatError] = useState(null);
+  const [subject, setSubject] = useState(null);
+  // `ask` is memoised, so it reads the current subject through a ref rather than
+  // a value captured on the first render.
+  const subjectRef = useRef(subject);
+  subjectRef.current = subject;
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
-  const ask = useCallback(async (text) => {
+  const ask = useCallback(async (text, focusOverride = null, focusKind = null) => {
     setChatError(null);
     const history = messagesRef.current
       .filter((m) => !m.pending && m.mode !== 'error')
@@ -37,7 +54,8 @@ export default function App() {
     // The film the previous answer was about, so "tell me more" has something to
     // resolve against even when that answer did not repeat the title.
     const previous = [...messagesRef.current].reverse().find((m) => m.role === 'assistant' && m.sources?.length);
-    const focus = previous?.sources?.[0]?.id || null;
+    // A suggestion tapped on a film or person page already knows its subject.
+    const focus = focusOverride || previous?.sources?.[0]?.id || null;
     const next = [...messagesRef.current, { role: 'user', content: text }, { role: 'assistant', pending: true, content: '' }];
     setMessages(next);
     setBusy(true);
@@ -56,6 +74,9 @@ export default function App() {
     try {
       const data = await postChatStream([...history, { role: 'user', content: text }], {
         focus,
+        focusKind:
+          focusKind ||
+          (focusOverride && subjectRef.current?.kind === 'person' ? 'person' : focusOverride ? 'film' : null),
         onToken: (delta) =>
           patchLast((m) => ({ pending: false, streaming: true, content: (m.content || '') + delta })),
         onReplace: (d) => {
@@ -103,11 +124,12 @@ export default function App() {
       busy={busy}
       onAsk={ask}
       error={chatError}
+      subject={subject}
     />
   );
 
   return (
-    <ChatContext.Provider value={{ ask, askAbout }}>
+    <ChatContext.Provider value={{ ask, askAbout, setSubject }}>
       <ScrollToTop />
       <div className="app-bg min-h-screen">
         <header className="sticky top-0 z-30 border-b border-white/5 bg-ink-900/85 backdrop-blur">

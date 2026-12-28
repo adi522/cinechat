@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getPerson } from '../lib/api.js';
+import { usePageSubject } from '../App.jsx';
 
 const dateLabel = (iso) => {
   if (!iso) return null;
@@ -69,8 +70,12 @@ export default function PersonPage() {
     );
   }
 
-  if (!person) return null;
+  return <PersonView person={person} />;
+}
 
+function PersonView({ person }) {
+  usePageSubject({ kind: 'person', id: person.id, name: person.name });
+  const [expanded, setExpanded] = useState(false);
   const bio = person.biography || '';
   const shortBio = bio.length > 700 && !expanded ? `${bio.slice(0, 700).trimEnd()}...` : bio;
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import MovieCard from '../components/MovieCard.jsx';
-import { useChat } from '../App.jsx';
+import { useChat, usePageSubject } from '../App.jsx';
 import { getMovie } from '../lib/api.js';
 
 const money = (n) => (n ? `$${new Intl.NumberFormat('en-US').format(n)}` : null);
@@ -78,6 +78,25 @@ export default function MoviePage() {
   }
 
   const { movie, tmdb, similar, watchProviders, inIndex } = data;
+  return (
+    <MovieView
+      data={data}
+      askAbout={askAbout}
+    />
+  );
+}
+
+function MovieView({ data, askAbout }) {
+  const { movie, tmdb, similar, watchProviders, inIndex } = data;
+  // The chat panel follows the page: heading, suggestions and the focus id.
+  usePageSubject({
+    kind: 'film',
+    id: movie.id,
+    title: movie.title,
+    rating: movie.rating,
+    runtime: movie.runtime,
+    trailerUrl: tmdb?.trailer?.url || null,
+  });
   const providers = tmdb?.watchProviders ?? watchProviders;
   const crew = tmdb?.crew || [];
   const cast = tmdb?.cast || [];

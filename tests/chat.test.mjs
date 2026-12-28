@@ -356,3 +356,46 @@ test('bare attribute words are follow-ups, not new topics', async () => {
     assert.equal(body.mode, 'clarify', `${q} should ask which film, not refuse on the index`);
   }
 });
+
+test('a film outside the index is fetched from TMDB and answered, not refused', async () => {
+  const previous = process.env.TMDB_API_KEY;
+  const realFetch = globalThis.fetch;
+  process.env.TMDB_API_KEY = 'test-key';
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    const body = u.includes('/search/movie')
+      ? { results: [{ id: 987654, title: 'Obscure Test Film', popularity: 90, vote_average: 7.1, release_date: '2024-05-01' }] }
+      : {
+          id: 987654,
+          title: 'Obscure Test Film',
+          release_date: '2024-05-01',
+          runtime: 111,
+          vote_average: 7.1,
+          vote_count: 500,
+          overview: 'A film the index does not carry.',
+          genres: [{ name: 'Drama' }],
+          credits: { cast: [{ id: 1, name: 'Someone Known', character: 'Lead' }], crew: [{ id: 2, name: 'A Director', job: 'Director' }] },
+          keywords: { keywords: [] },
+          videos: { results: [] },
+        };
+    return { ok: true, json: async () => body };
+  };
+  try {
+    const { body } = await handleChat({
+      messages: [{ role: 'user', content: 'Tell me about Obscure Test Film' }],
+      model: fakeModel(async (prompt) => {
+        assert.match(prompt[0].content, /Obscure Test Film/);
+        return 'Obscure Test Film is a 2024 drama directed by A Director [[m:987654]].';
+      }),
+    });
+    assert.equal(body.mode, 'live');
+    assert.equal(body.retrieval.mode, 'jit');
+    assert.equal(body.sources[0].title, 'Obscure Test Film');
+    assert.ok(body.sources[0].tmdbUrl.includes('987654'));
+    assert.deepEqual(fired(body), [], 'a fetched film is grounded, so nothing fires');
+  } finally {
+    globalThis.fetch = realFetch;
+    if (previous === undefined) delete process.env.TMDB_API_KEY;
+    else process.env.TMDB_API_KEY = previous;
+  }
+});
