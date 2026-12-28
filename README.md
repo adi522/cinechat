@@ -2,7 +2,9 @@
 
 Browse a small TMDB catalogue and ask questions about it. Every answer is retrieved from the same text the page shows, cites the film it came from with a link to TMDB, and refuses when the index does not cover the question.
 
-**[Live demo](#)** · React + Vite + Tailwind front end · Node serverless API · local BM25 retrieval · Groq for generation · no embeddings, no vector database, no paid services.
+**[Live demo](https://cinechat-phi.vercel.app)** · React + Vite + Tailwind front end · Node serverless API · local BM25 retrieval · OpenRouter or Groq for generation · no embeddings, no vector database, no paid services.
+
+**Generation provider:** chosen by which key is set - `OPENROUTER_API_KEY` first, then `GROQ_API_KEY`, then the offline extractive answerer. The live deployment currently reports its provider in the header badge and at `/api/health`; at the time of writing it runs on the offline answerer because no key is set in that project.
 
 ![CineChat](docs/screenshot.png)
 
@@ -26,7 +28,7 @@ Vercel serverless functions (Node, /api)
   ├── _lib/bm25.js          BM25 over weighted fields (title 4x, genre/people/keywords 2x, overview 1x)
   ├── _lib/corpus.js        the index, aggregate slices, public movie shape
   ├── _lib/prompt.js        system prompt + context assembly + refusal copy
-  ├── _lib/groq.js          OpenAI-compatible call to Groq (or null when no key)
+  ├── _lib/providers.js     OpenRouter / Groq behind one interface (or null when no key)
   └── _lib/corpus.generated.js   built by scripts/build-index.mjs
 ```
 
@@ -36,7 +38,7 @@ One request to `/api/chat` runs this pipeline, in order:
 2. **Injection check** on the user's text.
 3. **Off-topic check** against a domain vocabulary built from the corpus.
 4. **Retrieve** with BM25. A hit only counts when it lands on something that identifies a film (title, genre, person, keyword) and clears a score floor. Aggregate questions ("which film is rated highest?") have nothing to look up, so they get a computed slice of the corpus instead of four random documents.
-5. **Generate** with the retrieved documents in the system prompt, the user's question wrapped as data.
+5. **Generate** with the retrieved documents in the system prompt, the user's question wrapped as data. The provider is chosen by environment: OpenRouter, else Groq, else the offline extractive answerer. Guardrails and citations sit above this layer, so they behave identically whichever one answers.
 6. **Prompt-leak check** on the output (including a canary token embedded in the system prompt).
 7. **Fabrication check**: every citation marker, year, rating, film title and person name in the answer must be traceable to the retrieved documents. If not, the answer is replaced with a refusal that lists what the context did cover.
 8. **Length cap.**
@@ -94,7 +96,7 @@ Requires Node 20+.
 npm install
 npm run build:index     # builds api/_lib/corpus.generated.js from data/fixture
 npm run dev             # http://localhost:5173 - UI and /api on the same origin
-npm test                # 31 tests, no keys and no network needed
+npm test                # 42 tests, no keys and no network needed
 ```
 
 **No keys? It still runs.** With `GROQ_API_KEY` unset, the chat endpoint answers with a deterministic extractive answerer over the retrieved documents, and the UI labels the answer "offline extractive". The whole test suite runs in that mode, which is deliberate: the offline path is the baseline that proves the model is not the source of facts.
@@ -103,9 +105,13 @@ npm test                # 31 tests, no keys and no network needed
 
 | Variable | Used by | Notes |
 | --- | --- | --- |
-| `GROQ_API_KEY` | `/api/chat` | Free tier at console.groq.com. Server-side only, never in frontend code. |
-| `GROQ_MODEL` | `/api/chat` | Defaults to `openai/gpt-oss-120b`. |
+| `OPENROUTER_API_KEY` | `/api/chat` | Takes precedence over Groq. Free models need no card. |
+| `OPENROUTER_MODEL` | `/api/chat` | Optional. Blank means auto-pick: the app reads OpenRouter's `/models` list, keeps the `:free` entries, and ranks them by a preference list, so it does not break when a free model is retired. |
+| `GROQ_API_KEY` | `/api/chat` | Free tier. Used when no OpenRouter key is set. |
+| `GROQ_MODEL` | `/api/chat` | Defaults to `openai/gpt-oss-120b`. Note that `llama-3.3-70b-versatile` is not available on every Groq key. |
 | `TMDB_API_KEY` | `scripts/build-index.mjs` | Either a v3 API key or a v4 read access token; both shapes are handled. |
+
+Both providers are OpenAI-compatible, so they share one client. Two provider-specific details are handled for you: OpenRouter gets its attribution headers and retries the next free model on a 404 (model retired), 429 (rate limited) or 402, reporting which model actually answered; gpt-oss models get `reasoning_effort: low` and a larger token budget, because they spend part of it on hidden reasoning tokens. Auth failures are not retried. If every candidate fails, the chat falls back to the offline answerer and says so in the response.
 
 The TMDB key is used at **build time**, not request time: the corpus is rebuilt from TMDB (popular + top rated + now playing) during `npm run build`, and that corpus is the single source of truth for both browsing and chat. That is why the page can never show a film the assistant cannot answer about. If the TMDB call fails, the build falls back to the fixture so a deploy never breaks on a rate limit.
 
@@ -127,6 +133,6 @@ tests/               node:test suite (retrieval, guardrails, chat pipeline)
 
 - **Hybrid retrieval + an evaluation set.** See above: measure before adding embeddings.
 - **Streaming answers** so the chat feels alive on a cold function.
-- **A second-pass judge.** Groq hosts `llama-prompt-guard-2-86m`; a cheap classifier on the user's text would catch injection phrasings my regex list misses, and my regex list would still catch what the classifier under-flags.
+- **A second-pass judge.** Groq hosts `llama-prompt-guard-2-86m`, and OpenRouter lists similar guard models; a cheap classifier on the user's text would catch injection phrasings my regex list misses, while the regex list would still catch what the classifier under-flags.
 - **Per-request tracing** (retrieval scores, latency, token counts) surfaced in the UI, so a slow or weak answer is visible rather than mysterious.
 - **Rate limiting** per IP, since a public demo with a free API key is a shared resource.

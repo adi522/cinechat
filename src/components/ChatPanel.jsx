@@ -11,15 +11,26 @@ const DEMOS = [
   { label: "What's the runtime of Tenet?", kind: 'missing' },
 ];
 
-function ModeBadge({ mode }) {
+function providerName(provider) {
+  if (provider === 'openrouter') return 'OpenRouter';
+  if (provider === 'groq') return 'Groq';
+  return 'model';
+}
+
+function ModeBadge({ message }) {
+  const mode = message?.mode;
   const map = {
-    groq: { text: 'Groq · live', cls: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300' },
+    live: { text: `${providerName(message?.provider)} · live`, cls: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300' },
     offline: { text: 'offline extractive', cls: 'border-sky-400/30 bg-sky-400/10 text-sky-300' },
-    'offline-fallback': { text: 'Groq failed · offline', cls: 'border-amber-400/40 bg-amber-400/10 text-amber-300' },
+    'offline-fallback': { text: `${providerName(message?.provider)} failed · offline`, cls: 'border-amber-400/40 bg-amber-400/10 text-amber-300' },
     blocked: { text: 'guardrail', cls: 'border-ember-400/50 bg-ember-400/10 text-ember-400' },
   };
-  const m = map[mode] || { text: mode || 'idle', cls: 'border-white/10 bg-white/5 text-slate-400' };
-  return <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${m.cls}`}>{m.text}</span>;
+  const m = map[mode] || { text: 'idle', cls: 'border-white/10 bg-white/5 text-slate-400' };
+  return (
+    <span title={message?.model || undefined} className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${m.cls}`}>
+      {m.text}
+    </span>
+  );
 }
 
 function GuardrailDetails({ message }) {
@@ -113,7 +124,7 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error 
           <p className="text-[11px] text-slate-500">Answers come only from the indexed TMDB text</p>
         </div>
         <div className="flex items-center gap-2">
-          <ModeBadge mode={busy ? 'idle' : messages.at(-1)?.mode} />
+          <ModeBadge message={busy ? null : messages.at(-1)} />
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/5 lg:hidden" aria-label="Close chat">
             <CloseIcon className="h-4 w-4" />
           </button>

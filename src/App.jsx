@@ -88,7 +88,8 @@ export default function App() {
     ask(text);
   };
 
-  const mode = health?.generation?.mode;
+  const generation = health?.generation;
+  const providerLabel = generation?.provider === 'openrouter' ? 'OpenRouter' : generation?.provider === 'groq' ? 'Groq' : null;
 
   return (
     <div className="app-bg min-h-screen">
@@ -108,13 +109,14 @@ export default function App() {
               {health ? `${health.corpus.docCount} films · ${health.corpus.source}` : 'loading index'}
             </span>
             <span
+              title={generation?.model ? `${generation.provider} · ${generation.model}` : 'no model key set'}
               className={`whitespace-nowrap rounded-full border px-2.5 py-1 ${
-                mode === 'groq'
+                generation?.mode === 'live'
                   ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
                   : 'border-sky-400/30 bg-sky-400/10 text-sky-300'
               }`}
             >
-              {mode === 'groq' ? `Groq · ${health.generation.model}` : 'offline mode'}
+              {generation?.mode === 'live' ? `${providerLabel} · live` : 'offline mode'}
             </span>
             <a
               href="https://github.com/adi522"

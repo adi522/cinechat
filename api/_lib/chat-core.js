@@ -34,6 +34,8 @@ function sourcesOf(retrieved) {
 export async function handleChat({ messages, model = null, limit = 6 } = {}) {
   const corpus = getCorpus();
   const checks = [];
+  let providerName = null;
+  let modelUsed = null;
   const retrieval = { query: '', terms: [], matched: [], docs: [] };
 
   const finish = (answer, { status = 200, mode, extra = {} } = {}) => ({
@@ -41,6 +43,8 @@ export async function handleChat({ messages, model = null, limit = 6 } = {}) {
     body: {
       answer,
       mode,
+      provider: providerName,
+      model: modelUsed,
       sources: sourcesOf(retrieval.docs),
       guardrails: checks,
       retrieval: {
@@ -114,17 +118,20 @@ export async function handleChat({ messages, model = null, limit = 6 } = {}) {
   let notice;
   if (model) {
     try {
-      answer = await model([{ role: 'system', content: system }, ...history, { role: 'user', content: userTurn }]);
-      mode = 'groq';
+      answer = await model.generate([{ role: 'system', content: system }, ...history, { role: 'user', content: userTurn }]);
+      mode = 'live';
+      providerName = model.provider || null;
+      modelUsed = model.model || null;
     } catch (err) {
       answer = offlineAnswer(question, docs);
       mode = 'offline-fallback';
-      notice = `The model call failed (${String(err && err.message).slice(0, 160)}), so this is the offline extractive answer.`;
+      providerName = model.provider || null;
+      notice = `The ${model.provider || 'model'} call failed (${String(err && err.message).slice(0, 180)}), so this is the offline extractive answer.`;
     }
   } else {
     answer = offlineAnswer(question, docs);
     mode = 'offline';
-    notice = 'No GROQ_API_KEY is set, so answers are extracted from the retrieved TMDB text instead of generated.';
+    notice = 'No model key is set (OPENROUTER_API_KEY or GROQ_API_KEY), so answers are extracted from the retrieved TMDB text instead of generated.';
   }
 
   const leak = leaksPrompt(answer);
