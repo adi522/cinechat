@@ -83,7 +83,7 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
       <header className="flex items-center justify-between border-b border-white/5 px-4 py-3">
         <div>
           <h2 className="truncate text-sm font-semibold text-white">{headingFor(subject)}</h2>
-          <p className="text-[11px] text-slate-500">Answers come only from the indexed TMDB text</p>
+          <p className="text-[11px] text-slate-500">Grounded in the local index, or fetched from TMDB</p>
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/5 lg:hidden" aria-label="Close chat">
@@ -96,9 +96,8 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
         {messages.length === 0 && (
           <div className="space-y-3">
             <p className="text-sm leading-relaxed text-slate-400">
-              I answer from a local BM25 index of TMDB data. Compare two films, ask for something to watch, or ask about a
-              plot, a director or a rating - every film I name links to its TMDB page, and if the index doesn't cover
-              something I say so instead of guessing.
+              I answer from a local index of TMDB data, and from TMDB itself when you name a film the index does not
+              carry. Every film I name links to its TMDB page, and I will not invent a plot, a director or a rating.
             </p>
             <div className="space-y-1.5">
               {suggestionsFor(subject).map((item) =>

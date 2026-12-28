@@ -90,8 +90,8 @@ export default function Home() {
       <div className="max-w-2xl">
         <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Ask a film. Get an answer you can trace.</h1>
         <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-          Browse the catalogue, then ask about it. Every answer is retrieved from the same TMDB text you see here, cites the
-          film it came from, and refuses when the index doesn't cover the question.
+          Browse the catalogue, then ask about it. Answers come from the local index, or from TMDB when you name a film it
+          does not carry, and every answer cites the film it came from.
         </p>
       </div>
 
