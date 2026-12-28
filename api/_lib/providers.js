@@ -19,17 +19,24 @@ const GROQ_BASE = 'https://api.groq.com/openai/v1';
 // strongest model available on it.
 export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
 
-// OpenRouter free models change often, so the default is resolved at runtime
-// from /models (cached) rather than hardcoded. This list is only the preference
-// order and the last-resort fallback when /models itself fails.
-export const OPENROUTER_PREFERRED = [
-  'meta-llama/llama-3.3-70b-instruct:free',
-  'deepseek/deepseek-chat-v3-0324:free',
-  'qwen/qwen-2.5-72b-instruct:free',
-  'mistralai/mistral-small-3.2-24b-instruct:free',
-  'google/gemma-3-27b-it:free',
+// OpenRouter's free list churns constantly, so the default is resolved at
+// runtime from /models and ranked by family pattern rather than exact ids: an
+// exact-id list is stale within weeks, a family pattern survives.
+export const OPENROUTER_PREFERRED_PATTERNS = [
+  /gemma-[34].*(31b|27b|26b|12b).*(it|instruct)/i,
+  /llama-3\.[123].*(70b|8b).*instruct/i,
+  /glm-[45]/i,
+  /deepseek.*chat/i,
+  /qwen.*(72b|32b|27b|14b).*instruct/i,
+  /nemotron.*ultra/i,
+  /mistral.*(small|medium|large).*instruct/i,
 ];
-export const OPENROUTER_FALLBACK_MODEL = OPENROUTER_PREFERRED[0];
+export const OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-31b-it:free';
+
+// Anything left over is ranked by whether it looks like a general instruct
+// model of a useful size; obvious non-chat models are out.
+const NOT_FOR_CHAT = /(embed|guard|rerank|whisper|tts|moderation|image|dall|flux|stable-diffusion|toolcall)/i;
+const BIG_MODEL = /(550b|405b|120b|72b|70b|34b|32b|31b|27b|26b|22b|14b|13b|12b)/i;
 
 const MODEL_CACHE_MS = 10 * 60 * 1000;
 let modelCache = { at: 0, ids: [] };
@@ -56,9 +63,31 @@ async function openrouterFreeModels({ apiKey, timeoutMs = 8000 } = {}) {
 
 /** Free models in preference order, then any other free model. */
 export function rankFreeModels(ids) {
-  const preferred = OPENROUTER_PREFERRED.filter((m) => ids.includes(m));
-  const rest = ids.filter((m) => !preferred.includes(m) && !m.includes('embed'));
-  return [...preferred, ...rest];
+  const usable = ids.filter((m) => !NOT_FOR_CHAT.test(m) && !m.startsWith('~'));
+  const ranked = [];
+  for (const pattern of OPENROUTER_PREFERRED_PATTERNS) {
+    for (const id of usable) {
+      if (!ranked.includes(id) && pattern.test(id)) ranked.push(id);
+    }
+  }
+  const big = usable.filter((m) => !ranked.includes(m) && BIG_MODEL.test(m));
+  const rest = usable.filter((m) => !ranked.includes(m) && !big.includes(m));
+  return [...ranked, ...big, ...rest];
+}
+
+/**
+ * The model that would actually be used right now. Resolving it costs one
+ * cached /models call, which is why health reports this rather than a guess.
+ */
+export async function resolveOpenRouterModel(env = process.env) {
+  if (env.OPENROUTER_MODEL) return env.OPENROUTER_MODEL;
+  if (!env.OPENROUTER_API_KEY) return null;
+  try {
+    const ranked = rankFreeModels(await openrouterFreeModels({ apiKey: env.OPENROUTER_API_KEY }));
+    return ranked[0] || OPENROUTER_FALLBACK_MODEL;
+  } catch {
+    return OPENROUTER_FALLBACK_MODEL;
+  }
 }
 
 async function postChatCompletion({ baseUrl, apiKey, model, messages, headers = {}, timeoutMs = 25000, reasoning = false }) {
@@ -172,11 +201,12 @@ export function createGenerator(env = process.env) {
   return null;
 }
 
-/** For /api/health: what generation would be used right now. */
-export function describeGeneration(env = process.env) {
+/** For /api/health: what generation would be used right now, resolved. */
+export async function describeGeneration(env = process.env) {
   const generator = createGenerator(env);
   if (!generator) return { mode: 'offline', provider: null, model: null };
-  return { mode: 'live', provider: generator.provider, model: generator.model };
+  const model = generator.provider === 'openrouter' ? await resolveOpenRouterModel(env) : generator.model;
+  return { mode: 'live', provider: generator.provider, model };
 }
 
 export { postChatCompletion, isRetryable, openrouterFreeModels };

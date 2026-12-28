@@ -7,8 +7,11 @@ import {
   resetModelCache,
   GROQ_DEFAULT_MODEL,
   OPENROUTER_FALLBACK_MODEL,
-  OPENROUTER_PREFERRED,
 } from '../api/_lib/providers.js';
+
+// Two ids that match the family patterns, for fall-through tests.
+const FIRST = 'google/gemma-4-31b-it:free';
+const SECOND = 'qwen/qwen-2.5-72b-instruct:free';
 
 function stubFetch(handler) {
   const calls = [];
@@ -28,11 +31,24 @@ const json = (obj, status = 200) => ({
   text: async () => JSON.stringify(obj),
 });
 
-test('provider precedence: OpenRouter, then Groq, then offline', () => {
+test('provider precedence: OpenRouter, then Groq, then offline', async () => {
   assert.equal(createGenerator({ OPENROUTER_API_KEY: 'or', GROQ_API_KEY: 'gq' }).provider, 'openrouter');
   assert.equal(createGenerator({ GROQ_API_KEY: 'gq' }).provider, 'groq');
   assert.equal(createGenerator({}), null);
-  assert.deepEqual(describeGeneration({}), { mode: 'offline', provider: null, model: null });
+  assert.deepEqual(await describeGeneration({}), { mode: 'offline', provider: null, model: null });
+});
+
+test('health reports the model actually resolved, not a guess', async () => {
+  resetModelCache();
+  const { restore } = stubFetch(() => json({ data: [{ id: 'someone/big-70b-instruct:free' }] }));
+  try {
+    const gen = await describeGeneration({ OPENROUTER_API_KEY: 'or' });
+    assert.equal(gen.mode, 'live');
+    assert.equal(gen.provider, 'openrouter');
+    assert.equal(gen.model, 'someone/big-70b-instruct:free');
+  } finally {
+    restore();
+  }
 });
 
 test('the model can be overridden per provider', () => {
@@ -78,12 +94,14 @@ test('OpenRouter uses the same shape at the OpenRouter base URL with attribution
   }
 });
 
-test('free models are ranked by preference, then the rest', () => {
-  const ids = ['a/other:free', OPENROUTER_PREFERRED[2], OPENROUTER_PREFERRED[0], 'b/embed:free'];
+test('free models are ranked by family pattern, then size, and non-chat models are dropped', () => {
+  const ids = ['a/tiny-3b:free', SECOND, FIRST, 'b/embed-8b:free', 'c/chat-70b:free', '~x/preview:free'];
   const ranked = rankFreeModels(ids);
-  assert.equal(ranked[0], OPENROUTER_PREFERRED[0]);
-  assert.equal(ranked[1], OPENROUTER_PREFERRED[2]);
-  assert.ok(ranked.includes('a/other:free'));
+  assert.equal(ranked[0], FIRST);
+  assert.equal(ranked[1], SECOND);
+  assert.equal(ranked[2], 'c/chat-70b:free', 'a big model outranks a small unknown one');
+  assert.ok(!ranked.includes('b/embed-8b:free'), 'embedding models are never chosen for chat');
+  assert.ok(!ranked.includes('~x/preview:free'), 'preview aliases are not pinned');
 });
 
 test('a retired free model falls through to the next one and reports which answered', async () => {
@@ -91,18 +109,18 @@ test('a retired free model falls through to the next one and reports which answe
   const seen = [];
   const { restore } = stubFetch((call) => {
     if (call.url.endsWith('/models')) {
-      return json({ data: [{ id: OPENROUTER_PREFERRED[0] }, { id: OPENROUTER_PREFERRED[1] }] });
+      return json({ data: [{ id: FIRST }, { id: SECOND }] });
     }
     seen.push(call.body.model);
-    if (call.body.model === OPENROUTER_PREFERRED[0]) return json({ error: 'no such model' }, 404);
+    if (call.body.model === FIRST) return json({ error: 'no such model' }, 404);
     return json({ choices: [{ message: { content: 'second model answered' } }] });
   });
   try {
     const gen = createGenerator({ OPENROUTER_API_KEY: 'or' });
     const text = await gen.generate([{ role: 'user', content: 'hi' }]);
     assert.equal(text, 'second model answered');
-    assert.deepEqual(seen, [OPENROUTER_PREFERRED[0], OPENROUTER_PREFERRED[1]]);
-    assert.equal(gen.model, OPENROUTER_PREFERRED[1]);
+    assert.deepEqual(seen, [FIRST, SECOND]);
+    assert.equal(gen.model, SECOND);
   } finally {
     restore();
   }
@@ -111,8 +129,8 @@ test('a retired free model falls through to the next one and reports which answe
 test('rate limiting also falls through to the next free model', async () => {
   resetModelCache();
   const { restore } = stubFetch((call) => {
-    if (call.url.endsWith('/models')) return json({ data: [{ id: OPENROUTER_PREFERRED[0] }, { id: OPENROUTER_PREFERRED[1] }] });
-    if (call.body.model === OPENROUTER_PREFERRED[0]) return json({ error: 'rate limited' }, 429);
+    if (call.url.endsWith('/models')) return json({ data: [{ id: FIRST }, { id: SECOND }] });
+    if (call.body.model === FIRST) return json({ error: 'rate limited' }, 429);
     return json({ choices: [{ message: { content: 'ok after 429' } }] });
   });
   try {
@@ -126,7 +144,7 @@ test('rate limiting also falls through to the next free model', async () => {
 test('when every candidate fails the error surfaces so chat falls back to offline', async () => {
   resetModelCache();
   const { restore } = stubFetch((call) => {
-    if (call.url.endsWith('/models')) return json({ data: [{ id: OPENROUTER_PREFERRED[0] }] });
+    if (call.url.endsWith('/models')) return json({ data: [{ id: FIRST }] });
     return json({ error: 'rate limited' }, 429);
   });
   try {
@@ -140,7 +158,7 @@ test('an auth failure is not retried across models', async () => {
   resetModelCache();
   let attempts = 0;
   const { restore } = stubFetch((call) => {
-    if (call.url.endsWith('/models')) return json({ data: [{ id: OPENROUTER_PREFERRED[0] }, { id: OPENROUTER_PREFERRED[1] }] });
+    if (call.url.endsWith('/models')) return json({ data: [{ id: FIRST }, { id: SECOND }] });
     attempts += 1;
     return json({ error: 'invalid api key' }, 401);
   });

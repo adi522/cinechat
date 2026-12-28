@@ -7,6 +7,6 @@ export default async function handler(req, res) {
   return sendJson(res, 200, {
     ok: true,
     corpus: corpus.meta,
-    generation: describeGeneration(),
+    generation: await describeGeneration(),
   });
 }
