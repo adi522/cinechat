@@ -244,6 +244,28 @@ test('if the model list cannot be fetched it still tries the fallback model', as
   }
 });
 
+test('a provider that times out is retried on the next candidate', async () => {
+  resetModelCache();
+  const tried = [];
+  const { restore } = stubFetch((call) => {
+    if (call.url.endsWith('/models')) return json({ data: [{ id: 'z-ai/glm-5.3-flash' }, { id: 'google/gemma-3-12b-it' }] });
+    tried.push(call.body.model);
+    if (call.body.model === 'z-ai/glm-5.3-flash') {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'TimeoutError';
+      throw err;
+    }
+    return json({ choices: [{ message: { content: 'second model answered' } }] });
+  });
+  try {
+    const text = await createGenerator({ NVIDIA_API_KEY: 'nv' }).generate([{ role: 'user', content: 'hi' }]);
+    assert.equal(text, 'second model answered');
+    assert.deepEqual(tried, ['z-ai/glm-5.3-flash', 'google/gemma-3-12b-it']);
+  } finally {
+    restore();
+  }
+});
+
 test('an empty completion is an error, not an empty answer', async () => {
   resetModelCache();
   const { restore } = stubFetch(() => json({ choices: [{ message: { content: '   ' }, finish_reason: 'length' }] }));

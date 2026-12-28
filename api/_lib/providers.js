@@ -22,16 +22,24 @@ export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
 
 // NVIDIA's catalogue changes, so the model is resolved from /v1/models at
 // runtime and ranked by family; this constant is only the last resort.
-export const NVIDIA_FALLBACK_MODEL = 'meta/llama-3.3-70b-instruct';
+export const NVIDIA_FALLBACK_MODEL = 'google/gemma-3-12b-it';
+// Ordered for a chat demo: general instruct models that answer quickly first,
+// giant models later, and none of the embeddings, guards, code or PII tools.
 export const NVIDIA_PREFERRED_PATTERNS = [
-  /llama-3\.3.*70b.*instruct/i,
-  /llama-3\.1.*(70b|405b).*instruct/i,
-  /nemotron.*(70b|49b|340b)/i,
-  /qwen.*(72b|32b|14b)/i,
-  /deepseek.*(chat|r1|v3)/i,
+  /glm-5.*flash/i,
+  /minimax.*flash/i,
+  /gemma-3-12b/i,
+  /qwen4.*(35b|32b)/i,
+  /glm-5/i,
+  /kimi.*pro/i,
+  /minimax.*flash/i,
+  /nemotron-3\.5-lightning/i,
+  /nemotron.*ultra/i,
+  /llama-3\.3.*70b/i,
+  /deepseek/i,
   /mistral.*(large|medium|small)/i,
-  /gemma.*(27b|9b)/i,
 ];
+const NVIDIA_NOT_CHAT = /(embed|guard|starcoder|gliner|detector|calibration|nvclip|translate|decider|retriever|cosmos|laguna|reason2|decision-|bolt-|inkling)/i;
 
 // OpenRouter's free list churns constantly, so the default is resolved at
 // runtime from /models and ranked by family pattern rather than exact ids: an
@@ -77,7 +85,7 @@ async function nvidiaModels({ apiKey, timeoutMs = 8000 } = {}) {
 
 /** NVIDIA catalogue ranked by family, then size; non-chat endpoints dropped. */
 export function rankNvidiaModels(ids) {
-  const usable = ids.filter((m) => !/(embed|rerank|guard|vision-encoder|sd-|flux|whisper|tts)/i.test(m));
+  const usable = ids.filter((m) => !NVIDIA_NOT_CHAT.test(m));
   const ranked = [];
   for (const pattern of NVIDIA_PREFERRED_PATTERNS) {
     for (const id of usable) if (!ranked.includes(id) && pattern.test(id)) ranked.push(id);
@@ -142,7 +150,7 @@ export async function resolveOpenRouterModel(env = process.env) {
   }
 }
 
-async function postChatCompletion({ baseUrl, apiKey, model, messages, headers = {}, timeoutMs = 25000, reasoning = false }) {
+async function postChatCompletion({ baseUrl, apiKey, model, messages, headers = {}, timeoutMs = 12000, reasoning = false }) {
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, ...headers },
@@ -173,8 +181,11 @@ async function postChatCompletion({ baseUrl, apiKey, model, messages, headers = 
 }
 
 function isRetryable(err) {
-  // 404 = the free model was retired; 429 = rate limited; 402 = out of credit.
-  return err && (err.status === 404 || err.status === 429 || err.status === 402 || err.status === 503);
+  // 404 = the model was retired; 429 = rate limited; 402 = out of credit;
+  // 503 = overloaded; a timeout means this model is too slow to serve here, so
+  // try the next candidate instead of failing the whole provider.
+  const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError' || /aborted|timeout/i.test(err.message || ''));
+  return Boolean(timedOut || (err && (err.status === 404 || err.status === 429 || err.status === 402 || err.status === 503)));
 }
 
 function createOpenRouter({ apiKey, model }) {
@@ -203,6 +214,7 @@ function createOpenRouter({ apiKey, model }) {
       for (const candidate of candidates) {
         try {
           const text = await postChatCompletion({
+            timeoutMs: 12000,
             baseUrl: OPENROUTER_BASE,
             apiKey,
             model: candidate,
@@ -252,6 +264,9 @@ function createNvidia({ apiKey, model }) {
       for (const candidate of candidates) {
         try {
           const text = await postChatCompletion({
+            // Deliberately shorter than the function budget: a slow provider must
+            // fail over to the next one inside the same request.
+            timeoutMs: 8000,
             baseUrl: NVIDIA_BASE,
             apiKey,
             model: candidate,
@@ -277,6 +292,7 @@ function createGroq({ apiKey, model }) {
     model: chosen,
     generate: (messages) =>
       postChatCompletion({
+        timeoutMs: 15000,
         baseUrl: GROQ_BASE,
         apiKey,
         model: chosen,
