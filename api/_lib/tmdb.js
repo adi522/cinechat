@@ -251,3 +251,73 @@ export async function personDetails(id) {
     return null;
   }
 }
+
+
+const searchCache = new Map();
+const SEARCH_TTL_MS = 10 * 60 * 1000;
+
+let genreTable = null;
+
+/** TMDB genre ids -> names, fetched once and kept for the life of the instance. */
+export async function genreNames() {
+  if (genreTable) return genreTable;
+  if (!hasTmdb()) return {};
+  try {
+    const json = await tmdb('/genre/movie/list');
+    genreTable = Object.fromEntries((json.genres || []).map((g) => [g.id, g.name]));
+    return genreTable;
+  } catch {
+    return {};
+  }
+}
+
+function shapeSearchMovie(r, genres, indexedIds) {
+  return {
+    id: r.id,
+    title: r.title,
+    year: r.release_date ? Number(String(r.release_date).slice(0, 4)) : null,
+    rating: r.vote_average ? Math.round(r.vote_average * 10) / 10 : null,
+    runtime: null,
+    genres: (r.genre_ids || []).map((id) => genres[id]).filter(Boolean),
+    director: null,
+    cast: [],
+    overview: r.overview || '',
+    tagline: '',
+    poster: IMG(r.poster_path, 'w500'),
+    tmdbUrl: `https://www.themoviedb.org/movie/${r.id}`,
+    popularity: r.popularity ?? 0,
+    votes: r.vote_count ?? 0,
+    inIndex: indexedIds.has(String(r.id)),
+  };
+}
+
+/**
+ * Live TMDB search for films and people. This is deliberately separate from the
+ * chat: the assistant still answers only from the local index, but the search box
+ * can find anything TMDB knows, and the UI says which results are outside the
+ * index so the two are never confused.
+ */
+export async function searchTmdb(query) {
+  if (!hasTmdb() || !query) return { movies: [], people: [] };
+  const key = `search:${query.toLowerCase()}`;
+  const hit = cacheRead(searchCache, key, SEARCH_TTL_MS);
+  if (hit !== undefined) return hit;
+  const [genres, movieRes, personRes] = await Promise.all([
+    genreNames(),
+    tmdb('/search/movie', { query, include_adult: 'false', page: 1 }).catch(() => null),
+    tmdb('/search/person', { query, include_adult: 'false', page: 1 }).catch(() => null),
+  ]);
+  const value = {
+    movies: (movieRes?.results || []).slice(0, 20).map((r) => shapeSearchMovie(r, genres, new Set())),
+    people: (personRes?.results || []).slice(0, 6).map((p) => ({
+      id: p.id,
+      name: p.name,
+      profile: IMG(p.profile_path, 'w185'),
+      knownFor: p.known_for_department || null,
+      knownForTitles: (p.known_for || []).map((k) => k.title || k.name).filter(Boolean).slice(0, 3),
+      tmdbUrl: `https://www.themoviedb.org/person/${p.id}`,
+    })),
+  };
+  searchCache.set(key, { at: Date.now(), value });
+  return value;
+}

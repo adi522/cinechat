@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import MovieCard from '../components/MovieCard.jsx';
 import Row from '../components/Row.jsx';
 import { SearchIcon } from '../components/Icons.jsx';
@@ -23,6 +24,8 @@ export default function Home() {
   const [yearFrom, setYearFrom] = useState('');
   const [minRating, setMinRating] = useState('');
   const [rows, setRows] = useState({ trending: [], nowPlaying: [], topRated: [] });
+  const [people, setPeople] = useState([]);
+  const [outsideIndex, setOutsideIndex] = useState(0);
 
   useEffect(() => {
     getHealth().then(setHealth).catch(() => setHealth(null));
@@ -41,8 +44,15 @@ export default function Home() {
         if (cancelled) return;
         setMovies(data.movies);
         setTotal(data.total);
+        setPeople(data.people || []);
+        setOutsideIndex(data.outsideIndex || 0);
       })
-      .catch(() => !cancelled && setMovies([]))
+      .catch(() => {
+        if (cancelled) return;
+        setMovies([]);
+        setPeople([]);
+        setOutsideIndex(0);
+      })
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
@@ -172,6 +182,42 @@ export default function Home() {
         </>
       ) : null}
 
+      {debounced && people.length ? (
+        <section className="mt-5">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">People</h2>
+          <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+            {people.map((p) => (
+              <Link
+                key={p.id}
+                to={`/person/${p.id}`}
+                className="group flex w-[168px] shrink-0 items-center gap-2 rounded-xl border border-white/5 bg-ink-800 p-2 transition hover:border-ember-400/40"
+              >
+                <span className="h-11 w-11 shrink-0 overflow-hidden rounded-full bg-black/30">
+                  {p.profile ? (
+                    <img src={p.profile} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="poster-fallback flex h-full items-center justify-center text-[10px] text-slate-500">no photo</span>
+                  )}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[12px] font-medium text-slate-200">{p.name}</span>
+                  <span className="block truncate text-[10.5px] text-slate-500">
+                    {p.knownForTitles?.length ? p.knownForTitles.join(', ') : p.knownFor || 'person'}
+                  </span>
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {debounced && outsideIndex > 0 ? (
+        <p className="mt-4 rounded-xl border border-white/5 bg-black/20 px-3 py-2 text-[11.5px] leading-relaxed text-slate-400">
+          {outsideIndex} of these {outsideIndex === 1 ? 'is' : 'are'} from TMDB and outside the chat index. They open normally;
+          the assistant just will not answer about them, and will say so if you ask.
+        </p>
+      ) : null}
+
       <div className="mt-6">
         {loading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
@@ -187,7 +233,9 @@ export default function Home() {
           </div>
         ) : (
           <div className="card-surface px-5 py-10 text-center text-sm text-slate-400">
-            Nothing in the index matches that. Try a title, a director or a genre that's in the catalogue.
+            {debounced
+              ? `Nothing on TMDB matches "${debounced}". Try a different title, or a director or actor's name.`
+              : "Nothing matches those filters. Try widening the year or rating."}
           </div>
         )}
       </div>

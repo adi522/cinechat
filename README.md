@@ -125,6 +125,31 @@ come from retrieved context and carry a citation), and output length cap.
 `GET /api/health` reports the corpus and the generation chain, including which
 provider is answering and which ones are fallbacks.
 
+## The corpus
+
+The index is built from `data/corpus/tmdb.json`, a committed pull of TMDB films
+(currently 1,442): five pages of trending and now playing, twenty pages of popular
+and top rated, and five pages of each genre's most popular films, with one detail
+call per film for credits, keywords and runtime.
+
+The pull is committed rather than run at build time because it is a few thousand
+network calls; a Vercel build should not depend on that. Refresh it with:
+
+```
+TMDB_API_KEY=... node scripts/fetch-corpus.mjs
+```
+
+`npm run build` prefers that artifact, falls back to a live pull when only a key is
+available, and falls back again to the 16-film fixture in `data/fixture`, so the
+app and the whole test suite run with no keys at all.
+
+Measured on the 1,442-film corpus: index build 154ms, retrieval median 4.5ms,
+p95 13ms, max 18.5ms over twenty ordinary questions. Retrieval ranking is the
+weak spot at this size: BM25 with short overviews puts an exact-title question on
+the right film, but a vague one ("the plot of a movie about dreams") surfaces
+films that merely repeat the words. The next improvement is field weighting
+(title and cast above overview) before any embedding work.
+
 ## Running it
 
 Requires Node 20+.

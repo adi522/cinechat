@@ -34,9 +34,9 @@ const json = (obj, status = 200) => ({
   text: async () => JSON.stringify(obj),
 });
 
-test('provider chain order: NVIDIA, then Groq, then OpenRouter, then offline', async () => {
+test('provider chain order: Groq, then NVIDIA, then OpenRouter, then offline', async () => {
   const all = createGenerationChain({ NVIDIA_API_KEY: 'nv', GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' });
-  assert.deepEqual(all.map((g) => g.provider), ['nvidia', 'groq', 'openrouter']);
+  assert.deepEqual(all.map((g) => g.provider), ['groq', 'nvidia', 'openrouter']);
   assert.deepEqual(createGenerationChain({ GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' }).map((g) => g.provider), ['groq', 'openrouter']);
   assert.equal(createGenerator({ GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' }).provider, 'groq');
   assert.equal(createGenerator({}), null);

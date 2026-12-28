@@ -16,9 +16,11 @@ const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const GROQ_BASE = 'https://api.groq.com/openai/v1';
 const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
 
-// Groq: this key does not have llama-3.3-70b-versatile; gpt-oss-120b is the
+// Groq: this key does not have llama-3.3-70b-versatile. gpt-oss-20b is the
+// default because the 120b model reasons for several seconds before its first
+// token, which makes a streamed answer arrive in one late burst.
 // strongest model available on it.
-export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
+export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-20b';
 
 // NVIDIA's catalogue changes, so the model is resolved from /v1/models at
 // runtime and ranked by family; this constant is only the last resort.
@@ -433,8 +435,11 @@ function createGroq({ apiKey, model }) {
  */
 export function createGenerationChain(env = process.env) {
   const chain = [];
-  if (env.NVIDIA_API_KEY) chain.push(createNvidia({ apiKey: env.NVIDIA_API_KEY, model: env.NVIDIA_MODEL || '' }));
+  // Groq leads: it answers in under a second and streams visibly. NVIDIA is the
+  // second hop (it has not been serving completions for this account), and
+  // OpenRouter's free tier is the last resort before the offline answerer.
   if (env.GROQ_API_KEY) chain.push(createGroq({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL || '' }));
+  if (env.NVIDIA_API_KEY) chain.push(createNvidia({ apiKey: env.NVIDIA_API_KEY, model: env.NVIDIA_MODEL || '' }));
   if (env.OPENROUTER_API_KEY) chain.push(createOpenRouter({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || '' }));
   return chain;
 }

@@ -46,10 +46,12 @@ test('GET /api/movies applies genre, year and rating filters', async () => {
   assert.ok(res.body.movies.length >= 1);
 });
 
-test('GET /api/movies?q= still uses the index', async () => {
+test('GET /api/movies?q= searches the index and marks every hit as indexed', async () => {
   const res = await call(moviesHandler, { url: '/api/movies?q=denis%20villeneuve' });
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body.movies.map((m) => m.title).sort(), ['Arrival', 'Dune: Part Two']);
+  const titles = res.body.movies.map((m) => m.title);
+  assert.ok(titles.includes('Arrival') || titles.includes('Dune: Part Two'), 'the director query finds their films');
+  assert.ok(res.body.movies.every((m) => m.inIndex === true), 'without a key every hit comes from the index');
 });
 
 test('GET /api/movie returns similar films and a null provider block without a key', async () => {
@@ -223,4 +225,70 @@ test('a person with only crew credits still gets a filmography', async () => {
     assert.equal(res.body.person.credits[0].role, 'Director');
     assert.equal(res.body.person.credits[0].credit, 'crew');
   });
+});
+
+test('search reaches TMDB, keeps index hits first, and marks what is outside the index', async () => {
+  const previous = process.env.TMDB_API_KEY;
+  const realFetch = globalThis.fetch;
+  process.env.TMDB_API_KEY = 'test-key';
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    const body = u.includes('/genre/movie/list')
+      ? { genres: [{ id: 878, name: 'Science Fiction' }, { id: 53, name: 'Thriller' }] }
+      : u.includes('/search/movie')
+        ? {
+            results: [
+              { id: 12345, title: 'Some Obscure Film', release_date: '2025-03-01', vote_average: 7.2, genre_ids: [53], poster_path: '/x.jpg', popularity: 90, vote_count: 500 },
+              { id: 27205, title: 'Inception', release_date: '2010-07-15', vote_average: 8.4, genre_ids: [878], poster_path: '/i.jpg', popularity: 80, vote_count: 30000 },
+            ],
+          }
+        : u.includes('/search/person')
+          ? { results: [{ id: 525, name: 'Christopher Nolan', known_for_department: 'Directing', known_for: [{ title: 'Inception' }], profile_path: '/n.jpg' }] }
+          : {};
+    return { ok: true, json: async () => body };
+  };
+  try {
+    const res = await call(moviesHandler, { url: '/api/movies?q=inception' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.source, 'tmdb+index');
+    assert.equal(res.body.movies[0].title, 'Inception', 'index hits come first');
+    assert.equal(res.body.movies[0].inIndex, true);
+    const outside = res.body.movies.filter((m) => !m.inIndex);
+    assert.ok(outside.some((m) => m.title === 'Some Obscure Film'), 'a TMDB-only film is still returned');
+    assert.equal(res.body.outsideIndex, outside.length);
+    assert.equal(res.body.people[0].name, 'Christopher Nolan');
+    assert.ok(res.body.people[0].tmdbUrl.includes('/person/525'));
+
+    // filters apply to the TMDB results too, not just the index
+    const byGenre = await call(moviesHandler, { url: '/api/movies?q=inception&genre=Thriller' });
+    assert.ok(byGenre.body.movies.every((m) => (m.genres || []).includes('Thriller')));
+    assert.ok(byGenre.body.movies.some((m) => m.title === 'Some Obscure Film'));
+
+    const byRating = await call(moviesHandler, { url: '/api/movies?q=inception&minRating=8' });
+    assert.ok(byRating.body.movies.every((m) => (m.rating || 0) >= 8));
+    assert.ok(!byRating.body.movies.some((m) => m.title === 'Some Obscure Film'));
+
+    const byYear = await call(moviesHandler, { url: '/api/movies?q=inception&yearFrom=2020' });
+    assert.ok(byYear.body.movies.every((m) => (m.year || 0) >= 2020));
+    assert.ok(byYear.body.movies.some((m) => m.title === 'Some Obscure Film'));
+  } finally {
+    globalThis.fetch = realFetch;
+    if (previous === undefined) delete process.env.TMDB_API_KEY;
+    else process.env.TMDB_API_KEY = previous;
+  }
+});
+
+test('search without a TMDB key still returns index results and says so', async () => {
+  const previous = process.env.TMDB_API_KEY;
+  delete process.env.TMDB_API_KEY;
+  try {
+    const res = await call(moviesHandler, { url: '/api/movies?q=inception' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.source, 'index');
+    assert.equal(res.body.outsideIndex, 0);
+    assert.ok(res.body.movies.length > 0);
+    assert.ok(res.body.movies.every((m) => m.inIndex === true));
+  } finally {
+    if (previous !== undefined) process.env.TMDB_API_KEY = previous;
+  }
 });

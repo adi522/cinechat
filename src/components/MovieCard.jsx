@@ -47,6 +47,14 @@ export default function MovieCard({ movie }) {
         <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-ember-400">
           {movie.rating ?? '-'}
         </span>
+        {movie.inIndex === false ? (
+          <span
+            title="Found on TMDB. Outside the chat index, so the assistant will not answer about it."
+            className="absolute left-2 top-2 rounded-full bg-black/70 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400"
+          >
+            TMDB
+          </span>
+        ) : null}
       </div>
       <div className="absolute inset-x-0 bottom-0 p-3">
         <p className="truncate text-sm font-semibold text-white">{movie.title}</p>

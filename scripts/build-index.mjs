@@ -16,6 +16,10 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'api/_lib/corpus.generated.js');
 const FIXTURE = path.join(ROOT, 'data/fixture/movies.json');
+// A committed pull of a few thousand TMDB films. Preferred over a live pull so a
+// Vercel build never spends minutes on the network; refresh it with
+// scripts/fetch-corpus.mjs.
+const ARTIFACT = path.join(ROOT, 'data/corpus/tmdb.json');
 const MAX_MOVIES = Number(process.env.CORPUS_SIZE || 100);
 
 const rawKey = (process.env.TMDB_API_KEY || process.env.TMDB_READ_TOKEN || '').trim();
@@ -123,11 +127,27 @@ function fixtureRows(movies) {
   };
 }
 
+async function readArtifact() {
+  try {
+    const parsed = JSON.parse(await readFile(ARTIFACT, 'utf8'));
+    if (Array.isArray(parsed.movies) && parsed.movies.length > 100) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
   let movies = [];
   let rows = {};
   let source = 'fixture';
-  if (rawKey) {
+  const artifact = await readArtifact();
+  if (artifact) {
+    movies = artifact.movies;
+    rows = artifact.rows || {};
+    source = artifact.source || 'tmdb';
+    console.log(`Using the committed TMDB corpus: ${movies.length} films (pulled ${artifact.builtAt}).`);
+  } else if (rawKey) {
     try {
       console.log(`Building corpus from TMDB (${isBearer ? 'v4 read token' : 'v3 api key'})...`);
       const built = await fromTmdb();

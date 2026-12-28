@@ -55,17 +55,9 @@ export default function App() {
           patchLast((m) => ({ pending: false, streaming: true, content: (m.content || '') + delta })),
         onReplace: (d) => {
           replaced = d;
-          patchLast((m) => ({
-            pending: false,
-            streaming: false,
-            content: d.answer,
-            replaced: d.reason,
-            notice:
-              d.notice ||
-              (d.reason === 'guardrail'
-                ? 'A guardrail stopped this answer after it had started streaming, so the streamed text was withdrawn.'
-                : 'The stream stopped partway, so the answer was replaced.'),
-          }));
+          // The reader sees the refusal and nothing else: no commentary about
+          // streaming, no explanation of the machinery behind it.
+          patchLast(() => ({ pending: false, streaming: false, content: d.answer, replaced: d.reason }));
         },
       });
       // The API calls the reply `answer`; the message list needs `content` so it
@@ -79,9 +71,7 @@ export default function App() {
           streaming: false,
           pending: false,
           replaced: replaced?.reason || null,
-          notice: data.notice || (replaced?.reason === 'guardrail'
-            ? 'A guardrail stopped this answer after it had started streaming, so the streamed text was withdrawn.'
-            : undefined),
+          notice: data.notice,
         },
       ]);
     } catch (err) {
