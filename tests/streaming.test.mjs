@@ -81,7 +81,7 @@ function streamCall(handler, { body, headers = {} } = {}) {
     events: writes
       .join('')
       .split('\n\n')
-      .filter((b) => b.trim())
+      .filter((b) => b.trim() && !b.trim().startsWith(':'))
       .map((block) => {
         const event = (block.match(/event: (\w+)/) || [])[1];
         const raw = (block.match(/data: (.*)/) || [])[1];
