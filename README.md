@@ -150,6 +150,28 @@ the right film, but a vague one ("the plot of a movie about dreams") surfaces
 films that merely repeat the words. The next improvement is field weighting
 (title and cast above overview) before any embedding work.
 
+## Answering a kind of film, not a title
+
+A question like "sci fi movie" names a genre, not a film, and that distinction is
+the whole retrieval design. TMDB search will happily return *Sci-Fi High: The
+Movie Musical* for those words, so a title lookup runs only when the question
+does not read as a browse. In order, the pipeline tries:
+
+- a film named in the question, matched exactly (punctuation-insensitive, so
+  "Dune Part Two" finds "Dune: Part Two"), which beats BM25 because BM25 will
+  otherwise answer "Who directed The Godfather?" with *3 Godfathers* (1948);
+- a genre, mood or language phrase, answered from a filtered slice of the
+  catalogue ranked by a vote-weighted rating (a 10/10 film with two votes is not
+  a recommendation);
+- an open theme ("movies about time travel"), matched against each film's
+  keywords and overview;
+- live TMDB `discover` when the index carries nothing for that genre or language;
+- live TMDB search when the question names a film the index does not carry.
+
+Only a miss on all five refuses. `tests/e2e` holds 100 end-to-end chat cases
+across those paths; `node tests/e2e/run.mjs` runs them in-process with no keys,
+and `--base <url>` runs them against a deployment.
+
 ## Why there are no embeddings
 
 This started as BM25 over a local corpus and it still is, on purpose, with three

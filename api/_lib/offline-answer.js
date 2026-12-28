@@ -15,7 +15,9 @@ function article(word) {
   return /^[aeiou]/i.test(String(word || '')) ? 'an' : 'a';
 }
 
-export function offlineAnswer(question, retrieved) {
+const LIST_MODES = new Set(['browse', 'recommendation', 'theme', 'discover']);
+
+export function offlineAnswer(question, retrieved, mode = 'bm25') {
   if (!retrieved.length) return '';
   const top = retrieved[0].movie;
 
@@ -28,6 +30,16 @@ export function offlineAnswer(question, retrieved) {
     if (/\b(longest)\b/i.test(question)) sorted.sort((a, b) => b.runtime - a.runtime);
     const lines = sorted.slice(0, 3).map((m) => `${m.title} (${m.year}) [[m:${m.id}]] - ${m.rating}/10, ${m.runtime} min, directed by ${m.director}`);
     return `From the indexed data: ${lines.join('; ')}.`;
+  }
+
+  // A shortlist question ("sci fi movie", "something funny") is answered with a
+  // shortlist, not with a paragraph about whichever film happened to score first.
+  if (LIST_MODES.has(mode) && retrieved.length > 1) {
+    const picks = retrieved.slice(0, 3).map(({ movie }) => {
+      const why = movie.genres && movie.genres.length ? movie.genres.slice(0, 2).join('/').toLowerCase() : 'film';
+      return `${movie.title} (${movie.year}) [[m:${movie.id}]] - ${why}, ${movie.rating}/10, directed by ${movie.director || 'unknown'}`;
+    });
+    return `From the indexed catalogue: ${picks.join('; ')}.`;
   }
 
   const parts = [

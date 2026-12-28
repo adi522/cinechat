@@ -8,6 +8,9 @@ import {
   similarMovies,
   recommendationGenres,
   recommendationSlice,
+  browseIntent,
+  browseSlice,
+  themeSlice,
 } from './corpus.js';
 import { buildContext, buildSystemPrompt, REFUSALS } from './prompt.js';
 import {
@@ -22,12 +25,19 @@ import {
   MAX_MESSAGE_CHARS,
 } from './guardrails.js';
 import { offlineAnswer } from './offline-answer.js';
-import { filmById, personDetails, resolveFilm } from './tmdb.js';
+import { discoverFilms, filmById, personDetails, resolveFilm } from './tmdb.js';
 
 // Retrieval is only trusted when enough of the query is actually in the index
 // and the best document clears a floor. Below this, the honest answer is "not
 // in my index" rather than letting the model improvise.
 export const MIN_TOP_SCORE = 1.5;
+
+// Words that appear in thousands of TMDB titles. A search for "sci fi movie"
+// used to "match" Sci-Fi High: The Movie Musical because both contain "movie";
+// a candidate only counts as a title when it shares a word that identifies one.
+const GENERIC_TITLE_WORDS = new Set(`movie movies film films cinema show shows watch watching best good great new
+top about story stories series part the and for with from this that what which tell recommend something anything
+please catalogue index famous popular old classic love life night day man woman girl boy world time`.split(/\s+/));
 
 function sourcesOf(retrieved) {
   return retrieved.map(({ movie }) => ({
@@ -55,6 +65,12 @@ const FOLLOW_UP = /\b(this|that|the same|it|its|they|them|those|these)\b|\b(tell
 
 // A bare attribute word is a follow-up too: "runtime", "cast", "director" are
 // only meaningful against the film the conversation is already about.
+// "movies about time travel" contains the title "About Time"; "heist movies"
+// contains "Heist". A question phrased as a kind of film is asking for a list,
+// so the title match inside it must not win.
+const THEME_PHRASE =
+  /^\s*(movies?|films?|shows?)\b|\b(movies?|films?)\s+(about|with|set|like|that|featuring|on|where)\b|\b(movies?|films?)\s*[?.!]*\s*$/i;
+
 const BARE_ATTRIBUTE =
   /^(runtime|cast|actors?|director|rating|score|release date|released|budget|revenue|genre|genres|language|trailer|where to watch|watch|plot|story|summary|year|length|how long)\??$/i;
 
@@ -139,7 +155,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
         query: retrieval.query,
         terms: retrieval.terms,
         matched: retrieval.matched,
-        docs: retrieval.docs.map(({ movie, score }) => ({ id: movie.id, title: movie.title, score: Number(score.toFixed(2)) })),
+        docs: retrieval.docs.map(({ movie, score }) => ({ id: movie.id, title: movie.title, year: movie.year, genres: movie.genres || [], score: Number(score.toFixed(2)) })),
       },
       streamedChars: streamed,
       ...extra,
@@ -163,7 +179,12 @@ export async function handleChat({ messages, model = null, models = null, limit 
 
   // Follow-ups are resolved before anything is judged or retrieved: "who else is
   // in it" is about the film we were just discussing, not a new question.
-  const followUp = isFollowUp(question);
+  // A question that names a film is never a follow-up, however much it looks like
+  // one: "how long is The Dark Knight?" contains "how long" but has its own
+  // subject, and treating it as a follow-up used to answer "Which film do you
+  // mean?" to a perfectly clear question.
+  const namedInQuestion = matchTitles(question, corpus.movies);
+  const followUp = isFollowUp(question) && namedInQuestion.length === 0;
   // The client sends the film the previous answer was about. That beats guessing
   // from prose: an answer can mention "Michael Caine" without the conversation
   // being about a film called Michael.
@@ -189,8 +210,9 @@ export async function handleChat({ messages, model = null, models = null, limit 
   let fetched = null;
   // A question that came from a film page carries that film's id, so it is
   // resolved exactly instead of being searched for by its words.
+  const focusIsNamed = namedInQuestion.some((m) => String(m.id) === String(focus));
   const focusedMovie =
-    !resolved && focus && focusKind !== 'person'
+    !resolved && focus && focusKind !== 'person' && (!namedInQuestion.length || focusIsNamed)
       ? corpus.byId.get(String(focus)) || (await filmById(focus).catch(() => null))
       : null;
   if (focusedMovie) fetched = focusedMovie;
@@ -210,7 +232,12 @@ export async function handleChat({ messages, model = null, models = null, limit 
     }
   }
   const namedUpFront = resolved || fetched || personFilms.length ? [] : matchTitles(question, corpus.movies);
-  if (!resolved && !fetched && namedUpFront.length === 0) {
+  // A genre, mood or language phrase names a kind of film, never a title. Work
+  // that out before the title lookup below, which would otherwise hand "sci fi
+  // movie" to TMDB search and come back with a film that merely has those words
+  // in its name.
+  const browse = resolved || fetched || personFilms.length || namedUpFront.length ? null : browseIntent(question);
+  if (!resolved && !fetched && namedUpFront.length === 0 && !browse) {
     const candidate = question
       .replace(/^(tell me about|what about|how about|info on|details for)\s+/i, '')
       .replace(/^(which films is|which movies is|what is|who is)\s+/i, '')
@@ -220,7 +247,8 @@ export async function handleChat({ messages, model = null, models = null, limit 
       .trim();
     if (candidate && candidate.split(/\s+/).length <= 8 && !/\b(watch|recommend|tonight|funny|similar|mood)\b/i.test(candidate)) {
       const hit = await resolveFilm(candidate).catch(() => null);
-      const sharesWord = hit && candidate.toLowerCase().split(/\s+/).some((w) => w.length > 3 && hit.title.toLowerCase().includes(w));
+      const words = candidate.toLowerCase().split(/\s+/).filter((w) => w.length > 3 && !GENERIC_TITLE_WORDS.has(w));
+      const sharesWord = Boolean(hit) && words.length > 0 && words.some((w) => hit.title.toLowerCase().includes(w));
       if (hit && sharesWord) fetched = hit;
     }
   }
@@ -255,6 +283,12 @@ export async function handleChat({ messages, model = null, models = null, limit 
   } else if (isComparison) {
     docs = named.slice(0, 3).map((movie) => ({ movie, score: 0, matched: [], specific: true }));
     retrievalMode = 'comparison';
+  } else if (browse) {
+    // "sci fi movie", "a good thriller", "bollywood comedy": answer from the
+    // films the catalogue actually holds for that kind of film.
+    docs = browseSlice(browse, 8);
+    // An empty slice is not an answer: fall through to the last-resort widening.
+    retrievalMode = docs.length ? 'browse' : 'bm25';
   } else if (wantsRecommendation) {
     // "recommend a film like Inception" anchors on that film and adds its
     // neighbours; "what should I watch tonight" has no anchor, so the shortlist
@@ -264,17 +298,30 @@ export async function handleChat({ messages, model = null, models = null, limit 
       ? [{ movie: anchor, score: 0, matched: [], specific: true }, ...similarMovies(anchor.id, 6).map((movie) => ({ movie, score: 0, matched: [], specific: true }))]
       : recommendationSlice(question, 8);
     retrievalMode = 'recommendation';
+  } else if (THEME_PHRASE.test(question) && themeSlice(question, 8).length) {
+    docs = themeSlice(question, 8);
+    retrievalMode = 'theme';
+  } else if (named.length) {
+    // A film named in the question is the film to answer about. BM25 can rank a
+    // different film above it - "Who directed The Godfather?" used to come back
+    // as 3 Godfathers (1948) - so the named title wins outright.
+    docs = named.slice(0, 3).map((movie) => ({ movie, score: 0, matched: [], specific: true }));
+    retrievalMode = 'title';
   } else if (!specificHit) {
     const aggregate = aggregateIntent(question);
+    const theme = aggregate ? [] : themeSlice(question, 8);
     if (aggregate) {
       docs = aggregateSlice(aggregate, 8);
       retrievalMode = 'aggregate';
+    } else if (theme.length) {
+      docs = theme;
+      retrievalMode = 'theme';
     }
   }
 
   retrieval.docs = docs;
   retrieval.mode = retrievalMode;
-  const usedComputedSlice = ['comparison', 'recommendation', 'aggregate', 'follow-up', 'jit', 'person'].includes(retrievalMode);
+  const usedComputedSlice = ['comparison', 'recommendation', 'aggregate', 'follow-up', 'jit', 'person', 'browse', 'theme', 'discover', 'title'].includes(retrievalMode);
   checks.push({
     name: 'retrieval-coverage',
     triggered: !specificHit && !usedComputedSlice,
@@ -283,17 +330,31 @@ export async function handleChat({ messages, model = null, models = null, limit 
       : `${docs.length} docs, top score ${docs[0] ? docs[0].score.toFixed(2) : '0'}, specific hit: ${specificHit}`,
   });
   if (!specificHit && !usedComputedSlice) {
-    // Last resort before refusing: ask TMDB whether anything matches the whole
-    // question. Only a genuine miss on both sides produces a refusal.
-    const fallback = await resolveFilm(question).catch(() => null);
-    if (fallback) {
-      docs = [{ movie: fallback, score: 1, matched: [], specific: true }];
-      retrieval.docs = docs;
-      retrieval.mode = 'jit';
-      retrievalMode = 'jit';
-    } else {
-      retrieval.docs = [];
-      return finish(REFUSALS.emptyRetrieval(corpus.movies.length), { mode: 'blocked' });
+    // Last resort before refusing: widen to TMDB itself. A genre or language the
+    // index does not carry ("marathi movie") is fetched live, and a question that
+    // names a film is resolved to that film. Only a miss on both sides refuses.
+    let widened = false;
+    if (browse) {
+      const live = await discoverFilms({ genres: browse.genres, language: browse.languages[0] || null }).catch(() => []);
+      if (live.length) {
+        docs = live.map((movie) => ({ movie, score: 1, matched: [], specific: true }));
+        retrieval.docs = docs;
+        retrieval.mode = 'discover';
+        retrievalMode = 'discover';
+        widened = true;
+      }
+    }
+    if (!widened) {
+      const fallback = await resolveFilm(question).catch(() => null);
+      if (fallback) {
+        docs = [{ movie: fallback, score: 1, matched: [], specific: true }];
+        retrieval.docs = docs;
+        retrieval.mode = 'jit';
+        retrievalMode = 'jit';
+      } else {
+        retrieval.docs = [];
+        return finish(REFUSALS.emptyRetrieval(corpus.movies.length), { mode: 'blocked' });
+      }
     }
   }
 
@@ -345,7 +406,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
       }
     }
     if (!answer) {
-      answer = offlineAnswer(question, docs);
+      answer = offlineAnswer(question, docs, retrievalMode);
       mode = 'offline-fallback';
       providerName = chain[0].provider || null;
       notice = streamBroke
@@ -353,7 +414,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
         : `Every model provider failed (${failures.join(' | ')}), so this is the offline extractive answer.`;
     }
   } else {
-    answer = offlineAnswer(question, docs);
+    answer = offlineAnswer(question, docs, retrievalMode);
     mode = 'offline';
     notice = 'No model key is set (OPENROUTER_API_KEY or GROQ_API_KEY), so answers are extracted from the retrieved TMDB text instead of generated.';
   }

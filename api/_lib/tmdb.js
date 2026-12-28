@@ -75,6 +75,43 @@ export async function watchProviders(id, region = process.env.TMDB_REGION || 'IN
   }
 }
 
+
+/**
+ * Live catalogue widening: when the local index has nothing for a genre or a
+ * language, ask TMDB's discover endpoint for real films that match, so the
+ * assistant can answer instead of refusing. Same corpus shape as everything
+ * else, so citations, prompts and the fabrication check treat it identically.
+ */
+export async function discoverFilms({ genres = [], language = null, minVotes = 150, limit = 8 } = {}) {
+  if (!hasTmdb()) return [];
+  const table = await genreNames();
+  const ids = genres
+    .map((name) => Object.entries(table).find(([, n]) => String(n).toLowerCase() === String(name).toLowerCase())?.[0])
+    .filter(Boolean);
+  if (!ids.length && !language) return [];
+  const key = `discover:${ids.join(',')}:${language || ''}:${minVotes}:${limit}`;
+  const hit = cacheRead(detailCache, key, MOVIE_TTL_MS);
+  if (hit !== undefined) return hit;
+  try {
+    const params = {
+      sort_by: 'vote_count.desc',
+      include_adult: 'false',
+      page: 1,
+      'vote_count.gte': String(minVotes),
+    };
+    if (ids.length) params.with_genres = ids.join(',');
+    if (language) params.with_original_language = language;
+    const json = await tmdb('/discover/movie', params);
+    const rows = (json.results || []).filter((r) => r.title).slice(0, limit);
+    const detailed = await Promise.all(rows.map((r) => filmById(r.id).catch(() => null)));
+    const movies = detailed.filter(Boolean);
+    detailCache.set(key, { at: Date.now(), value: movies });
+    return movies;
+  } catch {
+    return [];
+  }
+}
+
 export { tmdb };
 
 

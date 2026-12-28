@@ -41,6 +41,14 @@ const MODE_NOTES = {
     'The CONTEXT is a shortlist of candidates. Recommend at most three, each with one concrete reason taken from its own context entry. Do not add a film that is not in the CONTEXT.',
   aggregate:
     'The CONTEXT is a computed slice of the catalogue for a question with no single film in it. Answer from it and say how many films the slice came from when that helps.',
+  title:
+    'The person named a specific film and the CONTEXT holds it. Answer about that film only, from its entry, and do not substitute another film with a similar name.',
+  browse:
+    'The person asked for a kind of film - a genre, a mood, an industry or a language - not a specific title. The CONTEXT is the best of the catalogue for that kind of film. Recommend three to five of them, each with one concrete reason from its own entry, and never say the catalogue has nothing when the CONTEXT is not empty. Do not add a film that is not in the CONTEXT.',
+  theme:
+    'The person asked for films about a subject rather than by name. The CONTEXT holds the catalogue films that match that subject. Answer from it, name a few with one concrete detail each, and do not add a film that is not in the CONTEXT.',
+  discover:
+    'The CONTEXT was fetched live from TMDB because the local index does not carry this kind of film. Answer from it, name a few with one concrete detail each, and say they come from TMDB rather than the local index.',
 };
 
 export function buildSystemPrompt({ context, docCount, mode = 'bm25' }) {

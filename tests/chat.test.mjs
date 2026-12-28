@@ -152,14 +152,39 @@ test('naming a film without its citation is blocked', async () => {
 
 test('an open recommendation retrieves a shortlist from the mood word', async () => {
   const model = fakeModel(async (messages) => {
-    assert.match(messages[0].content, /shortlist/);
-    return 'Try The Grand Budapest Hotel [[m:120467]] - a comedy with a concierge at its centre.';
+    assert.match(messages[0].content, /kind of film/);
+    const first = /\[MOVIE id=(\d+)\] ([^\n]+?) \(/.exec(messages[0].content);
+    return `Try ${first[2]} [[m:${first[1]}]] - a comedy from the catalogue.`;
   });
   const { body } = await ask('something funny to watch tonight', { model });
-  assert.equal(body.retrieval.mode, 'recommendation');
+  assert.equal(body.retrieval.mode, 'browse');
   assert.ok(body.retrieval.docs.length >= 2);
   assert.ok(body.retrieval.docs.every((d) => d.title), 'every shortlisted doc is a real film');
   assert.equal(body.retrieval.docs[0].title.length > 0, true);
+});
+
+test('a genre phrase is answered from the genre slice, never from a title that contains it', async () => {
+  for (const question of ['sci fi movie', 'science fiction movie', 'horror movie', 'sad movie', 'documentary', 'comedy']) {
+    const { body } = await ask(question);
+    assert.equal(body.mode === 'blocked', false, `${question} should not be refused`);
+    assert.equal(body.retrieval.mode, 'browse', `${question} should browse`);
+    assert.ok(body.retrieval.docs.length >= 3, `${question} should return a shortlist`);
+    assert.doesNotMatch(body.retrieval.docs[0].title, /Movie Musical|Science Fiction Movie|Sad Movie|Documentary$/, `${question} picked a title that merely contains the word`);
+  }
+});
+
+test('a browse shortlist is ranked by a vote-weighted rating, not raw 10/10s', async () => {
+  const { body } = await ask('something funny');
+  const votes = body.retrieval.docs.map((d) => d.title);
+  assert.equal(votes.includes('Adhure Hum Adhure Tum'), false, 'a 10/10 film with 2 votes must not lead the shortlist');
+});
+
+test('a language or industry the index does not carry is widened live, never answered with silence', async () => {
+  // With no TMDB key the widening cannot run, so the honest outcomes are a live
+  // fetch or the explicit "not in the catalogue" refusal - never an empty answer.
+  const { body } = await ask('marathi movie');
+  assert.ok(String(body.answer || '').trim().length > 0, 'an empty answer is the one unacceptable outcome');
+  assert.ok(['browse', 'discover', 'bm25'].includes(body.retrieval.mode));
 });
 
 test('a recommendation question with no mood word falls back to the best of the catalogue', async () => {
