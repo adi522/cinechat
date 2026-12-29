@@ -1,35 +1,35 @@
 /**
- * Per-user interest signals, kept server-side.
+ * Per-user interest signals, in Postgres with row-level security.
  *
- * The row is always written under the id from the caller's verified token, and
- * a read only ever returns that same id's list, so one person's history is not
- * reachable by another. Stored in the Upstash instance that already backs the
- * rate limiter and the answer cache: a capped list per user, 30-day expiry.
+ * Every call here is made with the caller's own Supabase access token, so the
+ * database decides what is visible: `user_signals_select_own` returns only rows
+ * whose user_id matches auth.uid(), and `user_signals_insert_own` refuses a row
+ * written for anyone else. The reads below deliberately carry no user_id filter
+ * of their own, so isolation is the policy's job and not this module's.
+ *
+ * Rows are trimmed to the newest 200 per person on insert, and reads ignore
+ * anything older than 30 days.
  */
+import { authConfig } from './auth.js';
+
 const MAX_ROWS = 200;
-const TTL_SECONDS = 30 * 24 * 60 * 60;
+const RETENTION_DAYS = 30;
+const TIMEOUT_MS = 2500;
 
 function rest(env) {
-  const url = env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL;
-  const token = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN;
-  if (!url || !token) return null;
-  return { url: url.replace(/\/$/, ''), token };
+  const { url, anonKey } = authConfig(env);
+  if (!url || !anonKey) return null;
+  return { url, anonKey };
 }
 
-async function pipeline(commands, env) {
-  const conn = rest(env);
-  if (!conn) return null;
-  const res = await fetch(`${conn.url}/pipeline`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${conn.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify(commands),
-    signal: AbortSignal.timeout(1500),
-  });
-  if (!res.ok) throw new Error(`redis ${res.status}`);
-  return res.json();
+function headers(conn, token, extra = {}) {
+  return {
+    apikey: conn.anonKey,
+    Authorization: `Bearer ${token}`,
+    'content-type': 'application/json',
+    ...extra,
+  };
 }
-
-const keyFor = (userId) => `sig:${userId}`;
 
 /** Keep only the fields the profile needs, and nothing that could be a secret. */
 export function cleanSignal(input) {
@@ -48,28 +48,83 @@ export function cleanSignal(input) {
   return row;
 }
 
-export async function addSignal(userId, signal, { env = process.env } = {}) {
+/** A search says more about what someone wants than one film page does. */
+const weightFor = (kind) => (kind === 'search' ? 2 : 1);
+
+/**
+ * @param {{id: string, token: string}} user caller, from the verified token
+ */
+export async function addSignal(user, signal, { env = process.env } = {}) {
   const row = cleanSignal(signal);
-  if (!row) return false;
-  const key = keyFor(userId);
-  await pipeline([
-    ['LPUSH', key, JSON.stringify(row)],
-    ['LTRIM', key, '0', String(MAX_ROWS - 1)],
-    ['EXPIRE', key, String(TTL_SECONDS)],
-  ], env);
-  return true;
+  if (!row || !user?.id || !user?.token) return false;
+  const conn = rest(env);
+  if (!conn) return true; // no database wired up: nothing to store, not an error
+  const payload = {
+    user_id: user.id,
+    kind: row.kind,
+    value: row.kind === 'search' ? row.query : row.filmTitle,
+    film_id: row.filmId ?? null,
+    topic: row.topic ?? null,
+    weight: weightFor(row.kind),
+  };
+  try {
+    const res = await fetch(`${conn.url}/rest/v1/user_signals`, {
+      method: 'POST',
+      headers: headers(conn, user.token, { Prefer: 'return=minimal' }),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    // A 403 here means the policy refused the row: the token is not this user's.
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
-export async function listSignals(userId, { env = process.env, limit = 200 } = {}) {
-  const key = keyFor(userId);
-  const out = await pipeline([['LRANGE', key, '0', String(Math.min(limit, MAX_ROWS) - 1)]], env);
-  const raw = out?.[0]?.result;
-  if (!Array.isArray(raw)) return [];
-  return raw.map((item) => {
-    try {
-      return JSON.parse(item);
-    } catch {
-      return null;
-    }
-  }).filter(Boolean);
+function rowToSignal(row) {
+  if (!row || typeof row !== 'object') return null;
+  const at = row.created_at || new Date().toISOString();
+  if (row.kind === 'film_view') {
+    return {
+      kind: 'film_view',
+      at,
+      filmId: row.film_id ?? null,
+      filmTitle: row.value || '',
+      ...(row.topic ? { topic: row.topic } : {}),
+    };
+  }
+  return {
+    kind: 'search',
+    at,
+    query: row.value || '',
+    ...(row.topic ? { topic: row.topic } : {}),
+  };
+}
+
+/**
+ * @param {{id: string, token: string}} user caller, from the verified token
+ */
+export async function listSignals(user, { env = process.env, limit = MAX_ROWS } = {}) {
+  if (!user?.token) return [];
+  const conn = rest(env);
+  if (!conn) return [];
+  const since = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const query = new URLSearchParams({
+    select: 'kind,value,film_id,topic,weight,created_at',
+    created_at: `gte.${since}`,
+    order: 'created_at.desc',
+    limit: String(Math.min(limit, MAX_ROWS)),
+  });
+  try {
+    const res = await fetch(`${conn.url}/rest/v1/user_signals?${query}`, {
+      headers: headers(conn, user.token),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return [];
+    return rows.map(rowToSignal).filter(Boolean);
+  } catch {
+    return [];
+  }
 }

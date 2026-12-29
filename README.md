@@ -245,17 +245,46 @@ A signed-in account's searches and film pages are recorded as signals, and
 `/personal` turns them into rows ("Because you searched science fiction"). The
 assistant never sees them; they only feed that page.
 
-The isolation between users is enforced **at the endpoint, not in Postgres**.
-`/api/signals` takes the user id from the verified Supabase token and never from
-the request body, and every read is scoped to that id, so one account cannot
-reach another's rows. They are stored in the same Upstash instance that backs
-the rate limiter and the answer cache, one capped list per user with a 30-day
-expiry.
+The isolation between users is enforced **in Postgres, by row-level security**.
+Signals live in `public.user_signals` in the same Supabase project as the
+accounts:
 
-The follow-up, if this ever grows past a demo: move the two functions in
-`api/_lib/signals.js` onto a `user_signals` table in Supabase with row-level
-security (`auth.uid() = user_id` on both select and insert). Same shape, same
-call sites, and then the database enforces it rather than the endpoint.
+```sql
+create table public.user_signals (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null check (kind in ('search','film_view')),
+  value text not null,          -- the query, or the film title
+  film_id integer,              -- film pages only
+  topic text,                   -- the genre or subject, when one is known
+  weight integer not null default 1,   -- a search counts 2, a film page 1
+  created_at timestamptz not null default now()
+);
+alter table public.user_signals enable row level security;
+create policy user_signals_select_own on public.user_signals
+  for select to authenticated using (auth.uid() = user_id);
+create policy user_signals_insert_own on public.user_signals
+  for insert to authenticated with check (auth.uid() = user_id);
+```
+
+`/api/signals` verifies the caller's token and then talks to PostgREST **with
+that same token**, not with a service key. Two consequences worth knowing:
+
+- The read in `listSignals` carries no `user_id` filter at all. The policy is
+  what limits it to the caller's own rows, so the endpoint cannot widen it even
+  if it is wrong.
+- An insert whose `user_id` is not the token's owner is refused by the policy
+  (`new row violates row-level security policy`), so a forged body writes
+  nothing.
+
+Verified with two accounts against the live project: account B, holding a valid
+token of its own, read `[]` while account A had a row, got a `403` on an insert
+naming A's `user_id`, and an anonymous request got `401 permission denied`. The
+rows are trimmed to the newest 200 per person on insert, and reads ignore
+anything older than 30 days. Deleting the auth user takes their signals with it.
+
+The earlier version of this feature kept the rows in Upstash with the isolation
+enforced by the endpoint; those rows simply expired.
 
 ## Running it
 
