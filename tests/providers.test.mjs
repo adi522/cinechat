@@ -7,6 +7,7 @@ import {
   rankNvidiaModels,
   resolveNvidiaModel,
   rankFreeModels,
+  rankGeminiModels,
   resetModelCache,
   GROQ_DEFAULT_MODEL,
   OPENROUTER_FALLBACK_MODEL,
@@ -287,4 +288,24 @@ test('an empty completion is an error, not an empty answer', async () => {
   } finally {
     restore();
   }
+});
+
+test('the chain runs groq, then gemini, then openrouter', () => {
+  const chain = createGenerationChain({ GROQ_API_KEY: 'g', GEMINI_API_KEY: 'm', OPENROUTER_API_KEY: 'o' });
+  assert.deepEqual(chain.map((c) => c.provider), ['groq', 'gemini', 'openrouter']);
+});
+
+test('gemini model ranking prefers a fast flash model and drops non-chat endpoints', () => {
+  const ranked = rankGeminiModels([
+    'text-embedding-004',
+    'gemini-2.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-2.5-pro',
+    'imagen-4',
+    'gemini-2.5-flash',
+  ]);
+  assert.equal(ranked[0], 'gemini-3.8-flash');
+  assert.equal(ranked.includes('text-embedding-004'), false);
+  assert.equal(ranked.includes('imagen-4'), false);
+  assert.equal(ranked.includes('gemini-2.5-flash'), true);
 });

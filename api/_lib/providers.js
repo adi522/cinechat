@@ -15,6 +15,21 @@
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const GROQ_BASE = 'https://api.groq.com/openai/v1';
 const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
+// Gemini speaks the OpenAI shape at this path, so it reuses the same client.
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai';
+
+// Gemini's free tier is per project and the model list moves, so the model is
+// resolved from the account's own /models at runtime and ranked by family.
+export const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
+export const GEMINI_PREFERRED_PATTERNS = [
+  /^gemini-3\.\d+-flash$/i,
+  /^gemini-3\.\d+-flash-lite$/i,
+  /^gemini-2\.5-flash$/i,
+  /^gemini-flash-latest$/i,
+  /^gemini-2\.0-flash$/i,
+  /^gemini-2\.5-flash-lite$/i,
+];
+const GEMINI_NOT_CHAT = /(embedding|imagen|veo|tts|audio|live|learnlm|thinking|image)/i;
 
 // Groq: this key does not have llama-3.3-70b-versatile. gpt-oss-20b is the
 // default because the 120b model reasons for several seconds before its first
@@ -94,11 +109,13 @@ function assertNotCooling(provider) {
 }
 let modelCache = { at: 0, ids: [] };
 let nvidiaCache = { at: 0, ids: [] };
+let geminiCache = { at: 0, ids: [] };
 
 /** Test seam: forget the cached model lists. */
 export function resetModelCache() {
   modelCache = { at: 0, ids: [] };
   nvidiaCache = { at: 0, ids: [] };
+  geminiCache = { at: 0, ids: [] };
 }
 
 async function nvidiaModels({ apiKey, timeoutMs = 2500 } = {}) {
@@ -170,6 +187,43 @@ export function rankFreeModels(ids) {
  * The model that would actually be used right now. Resolving it costs one
  * cached /models call, which is why health reports this rather than a guess.
  */
+async function geminiModels({ apiKey, timeoutMs = 2500 } = {}) {
+  if (geminiCache.ids.length && Date.now() - geminiCache.at < MODEL_CACHE_MS) return geminiCache.ids;
+  const res = await fetch(`${GEMINI_BASE}/models`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Gemini /models -> ${res.status}`);
+  const json = await res.json();
+  const ids = (json?.data || [])
+    .map((m) => (typeof m?.id === 'string' ? m.id.replace(/^models\//, '') : null))
+    .filter(Boolean);
+  geminiCache = { at: Date.now(), ids };
+  return ids;
+}
+
+/** Gemini chat models in preference order: fast flash first, everything else after. */
+export function rankGeminiModels(ids) {
+  const usable = ids.filter((m) => !GEMINI_NOT_CHAT.test(m));
+  const ranked = [];
+  for (const pattern of GEMINI_PREFERRED_PATTERNS) {
+    for (const id of usable) if (!ranked.includes(id) && pattern.test(id)) ranked.push(id);
+  }
+  const rest = usable.filter((m) => !ranked.includes(m));
+  return [...ranked, ...rest];
+}
+
+export async function resolveGeminiModel(env = process.env) {
+  if (env.GEMINI_MODEL) return env.GEMINI_MODEL;
+  if (!env.GEMINI_API_KEY) return null;
+  try {
+    const ranked = rankGeminiModels(await geminiModels({ apiKey: env.GEMINI_API_KEY }));
+    return ranked[0] || GEMINI_FALLBACK_MODEL;
+  } catch {
+    return GEMINI_FALLBACK_MODEL;
+  }
+}
+
 export async function resolveOpenRouterModel(env = process.env) {
   if (env.OPENROUTER_MODEL) return env.OPENROUTER_MODEL;
   if (!env.OPENROUTER_API_KEY) return null;
@@ -442,6 +496,34 @@ function createNvidia({ apiKey, model }) {
   };
 }
 
+function createGemini({ apiKey, model }) {
+  const chosen = model || GEMINI_FALLBACK_MODEL;
+  return {
+    provider: 'gemini',
+    model: chosen,
+    generate: (messages) => {
+      assertNotCooling('gemini');
+      return postChatCompletion({
+        timeoutMs: 12000,
+        baseUrl: GEMINI_BASE,
+        apiKey,
+        model: chosen,
+        messages,
+      });
+    },
+    stream: (messages) => {
+      assertNotCooling('gemini');
+      return streamChatCompletion({
+        timeoutMs: 20000,
+        baseUrl: GEMINI_BASE,
+        apiKey,
+        model: chosen,
+        messages,
+      });
+    },
+  };
+}
+
 function createGroq({ apiKey, model }) {
   const chosen = model || GROQ_DEFAULT_MODEL;
   return {
@@ -485,6 +567,9 @@ export function createGenerationChain(env = process.env) {
   // second hop (it has not been serving completions for this account), and
   // OpenRouter's free tier is the last resort before the offline answerer.
   if (env.GROQ_API_KEY) chain.push(createGroq({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL || '' }));
+  // Gemini is the second free provider: when Groq answers 429 the reader should
+  // still get a generated answer, not the extractive one.
+  if (env.GEMINI_API_KEY) chain.push(createGemini({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL || '' }));
   // NVIDIA is only used when a model is named for it. Its /models list is not
   // reachable for this key and every model id we guessed came back 404 after a
   // full timeout, so an unnamed NVIDIA hop costs the reader seconds and never
@@ -507,7 +592,9 @@ export async function describeGeneration(env = process.env) {
       ? await resolveOpenRouterModel(env)
       : generator.provider === 'nvidia'
         ? await resolveNvidiaModel(env)
-        : generator.model;
+        : generator.provider === 'gemini'
+          ? await resolveGeminiModel(env)
+          : generator.model;
   return { mode: 'live', provider: generator.provider, model };
 }
 

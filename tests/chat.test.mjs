@@ -488,3 +488,11 @@ test('an identical question is answered from the short cache', async () => {
   assert.equal(b.body.answer, a.body.answer);
   clearAnswerCache();
 });
+
+test('a gemini 429 falls through to openrouter instead of the offline answer', async () => {
+  const hot = fakeModel(async () => { throw Object.assign(new Error('429 rate limited'), { status: 429 }); }, { provider: 'gemini', model: 'gemini-2.5-flash' });
+  const healthy = fakeModel(async () => 'Inception was directed by Christopher Nolan [[m:27205]].', { provider: 'openrouter', model: 'free/x:free' });
+  const { body, diagnostics } = await ask('Who directed Inception?', { models: [hot, healthy] });
+  assert.equal(body.mode, 'live');
+  assert.equal(diagnostics.provider, 'openrouter');
+});
