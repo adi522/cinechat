@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import ChatPanel from './components/ChatPanel.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Home from './pages/Home.jsx';
 import MoviePage from './pages/MoviePage.jsx';
 import PersonPage from './pages/PersonPage.jsx';
@@ -37,6 +38,7 @@ function ScrollToTop() {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
   const [chatOpen, setChatOpen] = useState(false);
   const [messages, setMessages] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -197,14 +199,16 @@ export default function App() {
 
         <main className="mx-auto max-w-7xl px-4 pb-32 pt-6 sm:px-6 lg:grid lg:pb-24 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-6">
           <div className="min-w-0">
-            <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/movie/:id" element={<MoviePage />} />
-              <Route path="/person/:id" element={<PersonPage />} />
-              <Route path="/personal" element={<Personalisation signedIn={Boolean(session)} />} />
-              <Route path="/profile" element={<Profile session={session} onSignOut={() => signOut()} />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
+            <ErrorBoundary resetKey={pathname}>
+              <Routes>
+                <Route path="/" element={<Home />} />
+                <Route path="/movie/:id" element={<MoviePage />} />
+                <Route path="/person/:id" element={<PersonPage />} />
+                <Route path="/personal" element={<Personalisation signedIn={Boolean(session)} />} />
+                <Route path="/profile" element={<Profile session={session} onSignOut={() => signOut()} />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </ErrorBoundary>
           </div>
 
           <div className="hidden lg:block">

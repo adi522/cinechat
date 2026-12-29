@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import MovieCard from '../components/MovieCard.jsx';
 import { recordFilmView } from '../lib/signals.js';
