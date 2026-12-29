@@ -481,7 +481,11 @@ export async function handleChat({ messages, model = null, models = null, limit 
     if (!answer) {
       answer = offlineAnswer(question, docs, retrievalMode);
       mode = 'offline-fallback';
-      providerName = chain[0].provider || null;
+      // No provider answered this one, so nothing may claim it did: the header
+      // and the diagnostics say "none" and the chain that was tried is listed
+      // in failures.
+      providerName = null;
+      modelUsed = null;
       // The reader gets one calm sentence. What actually went wrong goes to the
       // server log with a request id, never into the answer or the notice.
       notice = streamBroke
