@@ -149,7 +149,7 @@ function MovieView({ data, askAbout }) {
             target="_blank"
             rel="noreferrer"
             aria-label={`Watch the trailer for ${movie.title}`}
-            className="group absolute right-4 top-4 z-10 flex items-center gap-2 rounded-full bg-black/60 px-3 py-2 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-ember-500 hover:text-ink-900"
+            className="group absolute right-4 top-4 z-10 hidden items-center gap-2 rounded-full bg-black/60 px-3 py-2 text-[11px] font-semibold text-white backdrop-blur transition hover:bg-ember-500 hover:text-ink-900 sm:flex"
           >
             <span className="flex h-5 w-5 items-center justify-center rounded-full border border-current text-[9px]">&#9654;</span>
             Trailer
