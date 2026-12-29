@@ -63,6 +63,35 @@ const NOT_FOR_CHAT = /(embed|guard|rerank|whisper|tts|moderation|image|dall|flux
 const BIG_MODEL = /(550b|405b|120b|72b|70b|34b|32b|31b|27b|26b|22b|14b|13b|12b)/i;
 
 const MODEL_CACHE_MS = 10 * 60 * 1000;
+
+/**
+ * A provider that just told us it is rate limited will tell us again for the next
+ * minute. Remembering that turns a throttled question from a seventeen-second
+ * crawl through three dead providers into an immediate, honest fallback.
+ */
+const COOLDOWN_MS = 60 * 1000;
+const cooling = new Map();
+
+export function markProviderCooldown(provider, ms = COOLDOWN_MS) {
+  if (provider) cooling.set(provider, Date.now() + ms);
+}
+
+export function providerCooling(provider) {
+  const until = cooling.get(provider);
+  return Boolean(until && until > Date.now());
+}
+
+export function resetProviderCooldown() {
+  cooling.clear();
+}
+
+function assertNotCooling(provider) {
+  if (!providerCooling(provider)) return;
+  const err = new Error(`${provider} is cooling down after a rate limit`);
+  err.status = 429;
+  err.cooling = true;
+  throw err;
+}
 let modelCache = { at: 0, ids: [] };
 let nvidiaCache = { at: 0, ids: [] };
 
@@ -251,6 +280,7 @@ function createOpenRouter({ apiKey, model }) {
       return chosen || OPENROUTER_FALLBACK_MODEL;
     },
     async generate(messages) {
+      assertNotCooling('openrouter');
       let candidates;
       if (chosen) {
         candidates = [chosen];
@@ -290,6 +320,7 @@ function createOpenRouter({ apiKey, model }) {
       throw lastError || new Error('OpenRouter returned no usable model');
     },
     async *stream(messages) {
+      assertNotCooling('openrouter');
       const candidates = chosen
         ? [chosen]
         : rankFreeModels(await openrouterFreeModels({ apiKey }).catch(() => [])).slice(0, 3);
@@ -334,6 +365,7 @@ function createNvidia({ apiKey, model }) {
       return chosen || NVIDIA_FALLBACK_MODEL;
     },
     async generate(messages) {
+      assertNotCooling('nvidia');
       let candidates;
       if (chosen) {
         candidates = [chosen];
@@ -344,7 +376,11 @@ function createNvidia({ apiKey, model }) {
           lastError = err;
           candidates = [];
         }
-        if (!candidates.length) candidates = [NVIDIA_FALLBACK_MODEL];
+        if (!candidates.length) {
+          // No model list and no model named: there is nothing this key is known to
+          // serve, so say so now instead of spending a round trip on a 404.
+          throw lastError || new Error('NVIDIA model list unavailable and NVIDIA_MODEL is not set');
+        }
       }
       for (const candidate of candidates) {
         try {
@@ -368,10 +404,12 @@ function createNvidia({ apiKey, model }) {
       throw lastError || new Error('NVIDIA returned no usable model');
     },
     async *stream(messages) {
+      assertNotCooling('nvidia');
       // One attempt only when streaming: the reader is waiting, so a provider that
       // will not start talking must hand over rather than try three models.
       const candidates = chosen ? [chosen] : rankNvidiaModels(await nvidiaModels({ apiKey }).catch(() => [])).slice(0, 1);
-      const list = candidates.length ? candidates : [NVIDIA_FALLBACK_MODEL];
+      if (!candidates.length) throw new Error('NVIDIA model list unavailable and NVIDIA_MODEL is not set');
+      const list = candidates;
       let emitted = false;
       for (const candidate of list) {
         try {
@@ -407,24 +445,30 @@ function createGroq({ apiKey, model }) {
   return {
     provider: 'groq',
     model: chosen,
-    generate: (messages) =>
-      postChatCompletion({
-        timeoutMs: 15000,
+    generate: (messages) => {
+      assertNotCooling('groq');
+      return postChatCompletion({
+        // Groq answers in well under a second when it answers at all, so a long
+        // wait here is a wait for nothing.
+        timeoutMs: 8000,
         baseUrl: GROQ_BASE,
         apiKey,
         model: chosen,
         messages,
         reasoning: chosen.includes('gpt-oss'),
-      }),
-    stream: (messages) =>
-      streamChatCompletion({
-        timeoutMs: 25000,
+      });
+    },
+    stream: (messages) => {
+      assertNotCooling('groq');
+      return streamChatCompletion({
+        timeoutMs: 20000,
         baseUrl: GROQ_BASE,
         apiKey,
         model: chosen,
         messages,
         reasoning: chosen.includes('gpt-oss'),
-      }),
+      });
+    },
   };
 }
 

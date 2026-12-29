@@ -25,12 +25,31 @@ import {
   MAX_MESSAGE_CHARS,
 } from './guardrails.js';
 import { offlineAnswer } from './offline-answer.js';
+import { markProviderCooldown, providerCooling } from './providers.js';
 import { discoverFilms, filmById, personDetails, resolveFilm } from './tmdb.js';
 
 // Retrieval is only trusted when enough of the query is actually in the index
 // and the best document clears a floor. Below this, the honest answer is "not
 // in my index" rather than letting the model improvise.
 export const MIN_TOP_SCORE = 1.5;
+
+// Identical questions are common in a demo ("who directed Inception?" twice in a
+// row) and every repeat costs provider quota. A five-minute cache keeps the
+// second one instant and leaves the quota for new questions.
+const ANSWER_TTL_MS = 5 * 60 * 1000;
+const ANSWER_CACHE_MAX = 200;
+const answerCache = new Map();
+
+function cacheKey({ messages, focus }) {
+  return JSON.stringify({
+    focus: focus || null,
+    turns: (messages || []).map((m) => `${m.role}:${typeof m.content === 'string' ? m.content.trim().toLowerCase() : ''}`),
+  });
+}
+
+export function clearAnswerCache() {
+  answerCache.clear();
+}
 
 // Words that appear in thousands of TMDB titles. A search for "sci fi movie"
 // used to "match" Sci-Fi High: The Movie Musical because both contain "movie";
@@ -141,7 +160,8 @@ export async function handleChat({ messages, model = null, models = null, limit 
   let streamBroke = false;
   const retrieval = { query: '', terms: [], matched: [], docs: [] };
 
-  const finish = (answer, { status = 200, mode, extra = {} } = {}) => ({
+  const finish = (answer, { status = 200, mode, extra = {} } = {}) => {
+    const result = {
     status,
     body: {
       answer,
@@ -160,13 +180,26 @@ export async function handleChat({ messages, model = null, models = null, limit 
       streamedChars: streamed,
       ...extra,
     },
-  });
+    };
+    if (key && status === 200) {
+      if (answerCache.size >= ANSWER_CACHE_MAX) answerCache.delete(answerCache.keys().next().value);
+      answerCache.set(key, { at: Date.now(), status, body: result.body });
+    }
+    return result;
+  };
 
   const validation = validateRequest(messages);
   if (!validation.ok) {
     return { status: 400, body: { error: validation.error } };
   }
   const question = validation.question;
+  // Only the request path caches: tests and one-off callers pass a single model
+  // object, and caching across them would hand back another test's answer.
+  const key = onToken || !Array.isArray(models) ? null : cacheKey({ messages, focus });
+  const cached = key ? answerCache.get(key) : null;
+  if (cached && Date.now() - cached.at < ANSWER_TTL_MS) {
+    return { status: cached.status, body: { ...cached.body, cached: true } };
+  }
   checks.push({ name: 'input-size', triggered: false, detail: `${question.length}/${MAX_MESSAGE_CHARS} chars` });
 
   const injection = checkInjection(question);
@@ -374,9 +407,16 @@ export async function handleChat({ messages, model = null, models = null, limit 
   // Walk the provider chain: OpenRouter, then Groq, then the offline answerer.
   const chain = (Array.isArray(models) ? models : model ? [model] : []).filter(Boolean);
   const failures = [];
+  const startedAt = Date.now();
   if (chain.length) {
     const turn = [{ role: 'system', content: system }, ...history, { role: 'user', content: userTurn }];
     for (const generator of chain) {
+      // Skip a provider that told us a moment ago it is rate limited: asking again
+      // only spends the reader's time.
+      if (providerCooling(generator.provider)) {
+        failures.push(`${generator.provider || 'model'}: cooling down after a rate limit`);
+        continue;
+      }
       try {
         if (onToken && typeof generator.stream === 'function') {
           // Stream this provider. If it breaks before the first token we can still
@@ -399,10 +439,16 @@ export async function handleChat({ messages, model = null, models = null, limit 
         break;
       } catch (err) {
         failures.push(`${generator.provider || 'model'}: ${String(err && err.message).slice(0, 110)}`);
+        // A rate limit or an empty wallet will not fix itself inside this request,
+        // and the next question should not pay for it again.
+        if (err && [429, 402, 503].includes(err.status)) markProviderCooldown(generator.provider);
         if (streamed > 0) {
           streamBroke = true;
           break;
         }
+        // One provider's failure must not become the reader's wait: past this
+        // budget the honest thing is the fallback answer, not another attempt.
+        if (Date.now() - startedAt > 12000) break;
       }
     }
     if (!answer) {

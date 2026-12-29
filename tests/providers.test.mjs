@@ -34,6 +34,25 @@ const json = (obj, status = 200) => ({
   text: async () => JSON.stringify(obj),
 });
 
+test('NVIDIA fails fast when no model can be resolved for the key', async () => {
+  // Its /models list is not reachable for this key, so guessing a model name is a
+  // guaranteed 404 and a wasted round trip inside every request.
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+  };
+  try {
+    const gen = createGenerator({ NVIDIA_API_KEY: 'nv' });
+    await assert.rejects(() => gen.generate([{ role: 'user', content: 'hi' }]));
+    assert.equal(calls.length, 1, 'only the model list is attempted, no chat call');
+  } finally {
+    globalThis.fetch = realFetch;
+    resetModelCache();
+  }
+});
+
 test('provider chain order: Groq, then NVIDIA, then OpenRouter, then offline', async () => {
   const all = createGenerationChain({ NVIDIA_API_KEY: 'nv', GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' });
   assert.deepEqual(all.map((g) => g.provider), ['groq', 'nvidia', 'openrouter']);

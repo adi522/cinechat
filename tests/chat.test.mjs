@@ -424,3 +424,53 @@ test('a film outside the index is fetched from TMDB and answered, not refused', 
     else process.env.TMDB_API_KEY = previous;
   }
 });
+
+
+test('a rate-limited provider is put on cooldown so the next question does not wait on it', async () => {
+  const { resetProviderCooldown, providerCooling } = await import('../api/_lib/providers.js');
+  const { clearAnswerCache } = await import('../api/_lib/chat-core.js');
+  resetProviderCooldown();
+  clearAnswerCache();
+  let calls = 0;
+  const throttled = {
+    provider: 'groq',
+    model: 'fake',
+    generate: async () => {
+      calls++;
+      const err = new Error('HTTP 429 rate limit');
+      err.status = 429;
+      throw err;
+    },
+  };
+  const first = await handleChat({ messages: [{ role: 'user', content: 'Who directed Inception?' }], models: [throttled] });
+  assert.equal(first.body.mode, 'offline-fallback');
+  assert.equal(providerCooling('groq'), true);
+
+  const second = await handleChat({ messages: [{ role: 'user', content: 'Who directed The Godfather?' }], models: [throttled] });
+  assert.equal(second.body.mode, 'offline-fallback');
+  assert.equal(calls, 1, 'the cooled provider is not called a second time');
+  resetProviderCooldown();
+  clearAnswerCache();
+});
+
+test('an identical question is answered from the short cache', async () => {
+  const { clearAnswerCache } = await import('../api/_lib/chat-core.js');
+  clearAnswerCache();
+  let calls = 0;
+  const model = {
+    provider: 'groq',
+    model: 'fake',
+    generate: async (messages) => {
+      calls++;
+      const first = /\[MOVIE id=(\d+)\] ([^\n]+?) \(/.exec(messages[0].content);
+      return `${first[2]} [[m:${first[1]}]] is the answer.`;
+    },
+  };
+  const ask2 = () => handleChat({ messages: [{ role: 'user', content: 'What is Inception about?' }], models: [model] });
+  const a = await ask2();
+  const b = await ask2();
+  assert.equal(calls, 1, 'the model is called once for two identical questions');
+  assert.equal(b.body.cached, true);
+  assert.equal(b.body.answer, a.body.answer);
+  clearAnswerCache();
+});

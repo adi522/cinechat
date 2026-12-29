@@ -23,7 +23,7 @@ if (!base) {
   askLocal = (messages) => handleChat({ messages, models: [] });
 }
 
-async function ask(messages) {
+async function ask(messages, attempt = 0) {
   if (askLocal) {
     const r = await askLocal(messages);
     return { status: r.status, body: r.body };
@@ -34,6 +34,13 @@ async function ask(messages) {
     body: JSON.stringify({ messages }),
   });
   const body = await res.json().catch(() => ({}));
+  // A provider rate limit is not the app's answer: give the case one more try
+  // after a pause so the tally measures the code, not the free tier's quota.
+  const throttled = body.mode === 'offline-fallback' && /429|rate limit/i.test(String(body.notice || ''));
+  if (throttled && attempt < 1 && args.includes('--retry429')) {
+    await new Promise((r) => setTimeout(r, 6000));
+    return ask(messages, attempt + 1);
+  }
   return { status: res.status, body };
 }
 
@@ -91,6 +98,10 @@ for (const c of CASES) {
     results.push({ ...c, ok: false, problems: [`request failed: ${String(err.message).slice(0, 160)}`], answer: '' });
   }
   const r = results[results.length - 1];
+  if (args.includes('--out')) {
+    const { writeFileSync: w } = await import('node:fs');
+    w(args[args.indexOf('--out') + 1], JSON.stringify({ target: base || 'in-process', results }, null, 1));
+  }
   console.log(`${r.ok ? 'PASS' : 'FAIL'} #${String(c.id).padStart(3)} [${c.cat}] ${(c.turns || [c.q]).join(' -> ')}${r.ok ? '' : `\n      ${r.problems.join('; ')}`}`);
 }
 
