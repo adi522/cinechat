@@ -1,9 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import ChatPanel from './components/ChatPanel.jsx';
 import Home from './pages/Home.jsx';
 import MoviePage from './pages/MoviePage.jsx';
 import PersonPage from './pages/PersonPage.jsx';
+import Personalisation from './pages/Personalisation.jsx';
+import Profile from './pages/Profile.jsx';
 import { ChatIcon, FilmIcon } from './components/Icons.jsx';
 import { postChatStream } from './lib/api.js';
 import AuthDialog from './components/AuthDialog.jsx';
@@ -173,6 +175,23 @@ export default function App() {
               <FilmIcon className="h-5 w-5" />
             </span>
             <p className="text-sm font-semibold tracking-tight text-white">CineChat</p>
+            {session ? (
+              <nav className="ml-auto flex items-center gap-1 text-[12px]">
+                <Link to="/personal" className="rounded-lg px-2.5 py-1.5 text-slate-300 transition hover:bg-white/5 hover:text-white">
+                  Personalisation
+                </Link>
+                <Link to="/profile" className="rounded-lg px-2.5 py-1.5 text-slate-300 transition hover:bg-white/5 hover:text-white">
+                  My Profile
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => signOut()}
+                  className="rounded-lg px-2.5 py-1.5 text-slate-400 transition hover:bg-white/5 hover:text-white"
+                >
+                  Logout
+                </button>
+              </nav>
+            ) : null}
           </div>
         </header>
 
@@ -182,6 +201,8 @@ export default function App() {
               <Route path="/" element={<Home />} />
               <Route path="/movie/:id" element={<MoviePage />} />
               <Route path="/person/:id" element={<PersonPage />} />
+              <Route path="/personal" element={<Personalisation signedIn={Boolean(session)} />} />
+              <Route path="/profile" element={<Profile session={session} onSignOut={() => signOut()} />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </div>

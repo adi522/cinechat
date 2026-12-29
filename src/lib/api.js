@@ -77,3 +77,30 @@ export async function postChatStream(messages, { onToken, onReplace, focus = nul
   if (!final) throw new Error('The stream ended before the answer finished.');
   return final;
 }
+
+/** One person's own signals: the server takes the user from the bearer token. */
+async function signalToken() {
+  const { currentSession } = await import('./auth.js');
+  const session = await currentSession();
+  return session?.access_token || null;
+}
+
+export async function postSignal(signal) {
+  const token = await signalToken();
+  if (!token) return null;
+  const res = await fetch('/api/signals', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify(signal),
+  });
+  if (!res.ok) throw new Error(`signals ${res.status}`);
+  return res.json();
+}
+
+export async function getSignals() {
+  const token = await signalToken();
+  if (!token) return { signals: [] };
+  const res = await fetch('/api/signals', { headers: authHeaders(token) });
+  if (!res.ok) throw new Error(`signals ${res.status}`);
+  return res.json();
+}

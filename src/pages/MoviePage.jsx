@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import MovieCard from '../components/MovieCard.jsx';
+import { recordFilmView } from '../lib/signals.js';
 import { useChat, usePageSubject } from '../App.jsx';
 import { getMovie } from '../lib/api.js';
 
@@ -119,6 +120,13 @@ function MovieView({ data, askAbout }) {
     runtime: movie.runtime,
     trailerUrl: tmdb?.trailer?.url || null,
   });
+  const recorded = useRef(null);
+  useEffect(() => {
+    if (!movie?.id || recorded.current === movie.id) return;
+    recorded.current = movie.id;
+    recordFilmView({ filmId: movie.id, title: movie.title, genres: movie.genres || [] }).catch(() => {});
+  }, [movie]);
+
   const providers = tmdb?.watchProviders ?? watchProviders;
   const crew = tmdb?.crew || [];
   const cast = tmdb?.cast || [];

@@ -5,6 +5,7 @@ import MovieCard from '../components/MovieCard.jsx';
 import Row from '../components/Row.jsx';
 import { SearchIcon } from '../components/Icons.jsx';
 import { getHealth, getMovies } from '../lib/api.js';
+import { recordSearch } from '../lib/signals.js';
 
 const SORTS = [
   { id: 'popularity', label: 'Popular' },
@@ -21,6 +22,7 @@ export default function Home() {
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [genre, setGenre] = useState('All');
+  const lastRecorded = useRef('');
   const [sort, setSort] = useState('popularity');
   const [yearFrom, setYearFrom] = useState('');
   const [minRating, setMinRating] = useState('');
@@ -79,6 +81,19 @@ export default function Home() {
       : null
   );
 
+  // A search is a signal about taste: record it once per settled query, with the
+  // genre it mostly resolved to. Signed-out visitors have nowhere to record it.
+  useEffect(() => {
+    const q = debounced.trim();
+    if (q.length < 3 || q === lastRecorded.current) return;
+    if (!movies.length) return;
+    const counts = new Map();
+    for (const m of movies) for (const g of m.genres || []) counts.set(g, (counts.get(g) || 0) + 1);
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+    lastRecorded.current = q;
+    recordSearch(q, top).catch(() => {});
+  }, [debounced, movies]);
+
   const genres = useMemo(() => {
     const counts = new Map();
     for (const m of movies) for (const g of m.genres) counts.set(g, (counts.get(g) || 0) + 1);
@@ -127,57 +142,8 @@ export default function Home() {
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        {genres.slice(0, 12).map((g) => (
-          <button key={g} type="button" onClick={() => setGenre(g)} className={`chip ${genre === g ? 'chip-active' : ''}`}>
-            {g}
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-        <label className="flex items-center gap-1.5">
-          From
-          <select
-            value={yearFrom}
-            onChange={(e) => setYearFrom(e.target.value)}
-            className="rounded-lg border border-white/10 bg-ink-800 px-2 py-1 text-xs text-slate-300 focus:border-ember-400/50 focus:outline-none"
-          >
-            <option value="">any year</option>
-            <option value="2020">2020</option>
-            <option value="2015">2015</option>
-            <option value="2010">2010</option>
-            <option value="2000">2000</option>
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5">
-          Rated
-          <select
-            value={minRating}
-            onChange={(e) => setMinRating(e.target.value)}
-            className="rounded-lg border border-white/10 bg-ink-800 px-2 py-1 text-xs text-slate-300 focus:border-ember-400/50 focus:outline-none"
-          >
-            <option value="">any rating</option>
-            <option value="8.5">8.5+</option>
-            <option value="8">8.0+</option>
-            <option value="7.5">7.5+</option>
-          </select>
-        </label>
-        {filtering ? (
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              setGenre('All');
-              setYearFrom('');
-              setMinRating('');
-            }}
-            className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-400 hover:text-white"
-          >
-            clear
-          </button>
-        ) : null}
-        <span className="ml-auto text-slate-600">
+      <div className="mt-3 flex items-center justify-end text-[11px] text-slate-600">
+        <span>
           {filtering ? `${visible.length} of ${total}` : `${total}`} films
         </span>
       </div>
