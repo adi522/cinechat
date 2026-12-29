@@ -177,10 +177,10 @@ export default function App() {
             <p className="text-sm font-semibold tracking-tight text-white">CineChat</p>
             {session ? (
               <nav className="ml-auto flex items-center gap-1 text-[12px]">
-                <Link to="/personal" className="rounded-lg px-2.5 py-1.5 text-slate-300 transition hover:bg-white/5 hover:text-white">
+                <Link to="/personal" className="whitespace-nowrap rounded-lg px-2 py-1.5 text-slate-300 transition hover:bg-white/5 hover:text-white">
                   Personalisation
                 </Link>
-                <Link to="/profile" className="rounded-lg px-2.5 py-1.5 text-slate-300 transition hover:bg-white/5 hover:text-white">
+                <Link to="/profile" className="whitespace-nowrap rounded-lg px-2 py-1.5 text-slate-300 transition hover:bg-white/5 hover:text-white">
                   My Profile
                 </Link>
                 <button
