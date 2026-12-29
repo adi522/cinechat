@@ -277,6 +277,9 @@ export async function handleChat({ messages, model = null, models = null, limit 
       .replace(/^(tell me about|what about|how about|info on|details for)\s+/i, '')
       .replace(/^(which films is|which movies is|what is|who is)\s+/i, '')
       .replace(/\s+(in|known for)\??$/i, '')
+      // "what is The Brutalist about?" leaves "about" behind, and searching TMDB
+      // for "The Brutalist about" finds nothing.
+      .replace(/\s+(about|again|like|rated|released|streaming)\??$/i, '')
       .replace(/^(who directed|who is in the cast of|who is the director of|who's in|what is the rating of|how long is|where can i watch)\s+/i, '')
       .replace(/[?.!]+$/, '')
       .trim();
