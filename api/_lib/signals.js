@@ -14,7 +14,7 @@ import { authConfig } from './auth.js';
 
 const MAX_ROWS = 200;
 const RETENTION_DAYS = 30;
-const TIMEOUT_MS = 2500;
+const TIMEOUT_MS = 5000;
 
 function rest(env) {
   const { url, anonKey } = authConfig(env);
@@ -74,9 +74,11 @@ export async function addSignal(user, signal, { env = process.env } = {}) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    if (!res.ok) console.warn('signals.write_failed', { status: res.status });
     // A 403 here means the policy refused the row: the token is not this user's.
     return res.ok;
-  } catch {
+  } catch (err) {
+    console.warn('signals.write_failed', { error: String(err?.message || err) });
     return false;
   }
 }
@@ -120,11 +122,15 @@ export async function listSignals(user, { env = process.env, limit = MAX_ROWS } 
       headers: headers(conn, user.token),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      console.warn('signals.read_failed', { status: res.status });
+      return [];
+    }
     const rows = await res.json();
     if (!Array.isArray(rows)) return [];
     return rows.map(rowToSignal).filter(Boolean);
-  } catch {
+  } catch (err) {
+    console.warn('signals.read_failed', { error: String(err?.message || err) });
     return [];
   }
 }
