@@ -26,6 +26,7 @@ import {
 } from './guardrails.js';
 import { offlineAnswer } from './offline-answer.js';
 import { markProviderCooldown, providerCooling } from './providers.js';
+import { sharedGet, sharedKey, sharedSet, isShareable } from './answer-cache.js';
 import { discoverFilms, filmById, personDetails, resolveFilm } from './tmdb.js';
 
 // Retrieval is only trusted when enough of the query is actually in the index
@@ -172,6 +173,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
   const checks = [];
   const timings = [];
   const failures = [];
+  let shareKey = null;
   const requestId = globalThis.crypto?.randomUUID?.() || `req-${Date.now().toString(36)}`;
   let providerName = null;
   let modelUsed = null;
@@ -206,6 +208,12 @@ export async function handleChat({ messages, model = null, models = null, limit 
     if (key && status === 200) {
       if (answerCache.size >= ANSWER_CACHE_MAX) answerCache.delete(answerCache.keys().next().value);
       answerCache.set(key, { at: Date.now(), status, body: result.body });
+      // The shared cache outlives this process and this reader: same question,
+      // same catalogue, same locale, no second model call. Failures and offline
+      // answers are never stored, and a cache error never fails the request.
+      if (shareKey && isShareable(result.body)) {
+        sharedSet(shareKey, result.body).catch(() => {});
+      }
     }
     return result;
   };
@@ -221,6 +229,15 @@ export async function handleChat({ messages, model = null, models = null, limit 
   const cached = key ? answerCache.get(key) : null;
   if (cached && Date.now() - cached.at < ANSWER_TTL_MS) {
     return { status: cached.status, body: { ...cached.body, cached: true } };
+  }
+  // Then the shared cache, which any user may have filled.
+  shareKey = key ? sharedKey({ messages, locale: process.env.TMDB_REGION || 'IN', catalogueVersion: corpus.builtAt || 'v0' }) : null;
+  if (shareKey) {
+    const shared = await sharedGet(shareKey);
+    if (shared && isShareable(shared)) {
+      answerCache.set(key, { at: Date.now(), status: 200, body: shared });
+      return { status: 200, body: { ...shared, cached: true } };
+    }
   }
   checks.push({ name: 'input-size', triggered: false, detail: `${question.length}/${MAX_MESSAGE_CHARS} chars` });
 
