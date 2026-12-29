@@ -239,6 +239,24 @@ are the reason:
 Committing vectors nothing can query would have been dead weight and a worse
 answer in an interview than this paragraph.
 
+## Personalisation, and where the isolation lives
+
+A signed-in account's searches and film pages are recorded as signals, and
+`/personal` turns them into rows ("Because you searched science fiction"). The
+assistant never sees them; they only feed that page.
+
+The isolation between users is enforced **at the endpoint, not in Postgres**.
+`/api/signals` takes the user id from the verified Supabase token and never from
+the request body, and every read is scoped to that id, so one account cannot
+reach another's rows. They are stored in the same Upstash instance that backs
+the rate limiter and the answer cache, one capped list per user with a 30-day
+expiry.
+
+The follow-up, if this ever grows past a demo: move the two functions in
+`api/_lib/signals.js` onto a `user_signals` table in Supabase with row-level
+security (`auth.uid() = user_id` on both select and insert). Same shape, same
+call sites, and then the database enforces it rather than the endpoint.
+
 ## Running it
 
 Requires Node 20+.

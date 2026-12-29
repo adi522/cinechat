@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import AnswerText from './AnswerText.jsx';
 import { CloseIcon, SendIcon } from './Icons.jsx';
 
-const CATALOGUE_SUGGESTIONS = [
+const CATALOGUE_QUESTIONS = [
   'Compare Inception and Interstellar. Which should I watch first?',
   'What should I watch tonight if I want something funny?',
   'Who directed Inception and how long is it?',
   'Which film here is rated highest?',
 ];
+
+// Every suggestion is an object: a page with no subject still gets the
+// catalogue set, and the renderer never sees a bare string.
+const CATALOGUE_SUGGESTIONS = CATALOGUE_QUESTIONS.map((q) => ({ label: q, ask: q }));
 
 /**
  * Suggestions are built from what the page actually holds: a film with no
