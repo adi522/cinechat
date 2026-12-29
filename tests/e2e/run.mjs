@@ -12,6 +12,7 @@ const args = process.argv.slice(2);
 const base = args.includes('--base') ? args[args.indexOf('--base') + 1] : null;
 const pace = args.includes('--pace') ? Number(args[args.indexOf('--pace') + 1]) : 0;
 const only = args.includes('--cat') ? args[args.indexOf('--cat') + 1] : null;
+const token = args.includes('--token') ? args[args.indexOf('--token') + 1] : process.env.CINECHAT_TOKEN || null;
 const from = args.includes('--from') ? Number(args[args.indexOf('--from') + 1]) : 0;
 const to = args.includes('--to') ? Number(args[args.indexOf('--to') + 1]) : 1000;
 
@@ -30,7 +31,7 @@ async function ask(messages, attempt = 0) {
   }
   const res = await fetch(`${base.replace(/\/$/, '')}/api/chat`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ messages }),
   });
   const body = await res.json().catch(() => ({}));
@@ -41,7 +42,7 @@ async function ask(messages, attempt = 0) {
     await new Promise((r) => setTimeout(r, 6000));
     return ask(messages, attempt + 1);
   }
-  return { status: res.status, body };
+  return { status: res.status, body, provider: res.headers.get('x-cinechat-provider') || 'none', model: res.headers.get('x-cinechat-model') || '' };
 }
 
 function judge(c, body) {
@@ -93,7 +94,7 @@ for (const c of CASES) {
       if (pace) await new Promise((r) => setTimeout(r, pace));
     }
     const problems = judge(c, last.body || {});
-    results.push({ ...c, ok: problems.length === 0, problems, answer: last.body?.answer || '', mode: last.body?.mode, rmode: last.body?.retrieval?.mode, docs: (last.body?.retrieval?.docs || []).map((d) => d.title) });
+    results.push({ ...c, ok: problems.length === 0, problems, answer: last.body?.answer || '', mode: last.body?.mode, rmode: last.body?.retrieval?.mode, provider: last.provider || 'none', model: last.model || '', docs: (last.body?.retrieval?.docs || []).map((d) => d.title) });
   } catch (err) {
     results.push({ ...c, ok: false, problems: [`request failed: ${String(err.message).slice(0, 160)}`], answer: '' });
   }
@@ -115,6 +116,9 @@ console.log('\n=== SUMMARY ===');
 console.log(`target: ${base || 'in-process (offline answerer)'}`);
 console.log(`total ${results.length}  pass ${pass}  fail ${results.length - pass}  (${Math.round((pass / results.length) * 100)}%)`);
 for (const [cat, v] of Object.entries(byCat)) console.log(`  ${cat.padEnd(11)} ${v.pass}/${v.pass + v.fail}`);
+const byProvider = {};
+for (const r of results) byProvider[r.provider || 'none'] = (byProvider[r.provider || 'none'] || 0) + 1;
+console.log('answered by: ' + Object.entries(byProvider).map(([k, v]) => `${k} ${v}`).join(', '));
 const out = args.includes('--out') ? args[args.indexOf('--out') + 1] : `/tmp/e2e-${base ? 'live' : 'local'}.json`;
 const { writeFileSync } = await import('node:fs');
 writeFileSync(out, JSON.stringify({ target: base || 'in-process', total: results.length, pass, byCat, results }, null, 1));

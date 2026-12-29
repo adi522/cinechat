@@ -27,9 +27,18 @@ export default async function handler(req, res) {
   const models = createGenerationChain();
   const wantsStream = body?.stream === true || /text\/event-stream/.test(req.headers?.accept || '');
 
+  // Which provider answered is operational metadata: it goes in a header for
+  // the test runner and the logs, never in the body the reader receives.
+  const markProvider = (result) => {
+    const d = result?.diagnostics || {};
+    if (d.provider) res.setHeader('x-cinechat-provider', String(d.provider));
+    if (d.model) res.setHeader('x-cinechat-model', String(d.model));
+  };
+
   if (!wantsStream) {
     const result = await handleChat({ messages: body?.messages, models, focus: body?.focus || null,
     focusKind: body?.focusKind || null });
+    markProvider(result);
     return sendJson(res, result.status, result.body);
   }
 
@@ -59,6 +68,7 @@ export default async function handler(req, res) {
     },
   });
 
+  markProvider(result);
   const payload = result.body || {};
   if (result.status !== 200) {
     send('error', { error: payload.error || `Request failed (${result.status})` });
