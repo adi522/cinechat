@@ -4,10 +4,26 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/*.js": { "maxDuration": 60 }
+    "api/*.js": {
+      "maxDuration": 60
+    }
   },
   "rewrites": [
-    { "source": "/movie/:id", "destination": "/index.html" },
-    { "source": "/person/:id", "destination": "/index.html" }
+    {
+      "source": "/movie/:id",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/person/:id",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/personal",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/profile",
+      "destination": "/index.html"
+    }
   ]
 }
