@@ -154,6 +154,7 @@ export default function App() {
       error={chatError}
       subject={subject}
       authEnabled={authEnabled}
+      signInDialogOpen={authOpen}
       signedIn={Boolean(session)}
       userEmail={session?.user?.email || null}
       onRequestSignIn={() => setAuthOpen(true)}

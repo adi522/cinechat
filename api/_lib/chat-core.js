@@ -149,10 +149,30 @@ export function anchorFromHistory(messages, corpus) {
   return [];
 }
 
+/**
+ * Provider failures are for the log, not for the reader. One structured line per
+ * fallback, keyed by request id so a support question can be traced back to it.
+ */
+function logFallback({ requestId, reason, failures, timings }) {
+  try {
+    console.error(JSON.stringify({
+      event: 'chat.fallback',
+      requestId,
+      reason,
+      failures,
+      attempts: timings.map((t) => ({ provider: t.provider, ms: t.ms, ok: t.ok, status: t.status || null })),
+    }));
+  } catch {
+    // Logging must never be the reason a request fails.
+  }
+}
+
 export async function handleChat({ messages, model = null, models = null, limit = 6, onToken = null, focus = null, focusKind = null } = {}) {
   const corpus = getCorpus();
   const checks = [];
   const timings = [];
+  const failures = [];
+  const requestId = globalThis.crypto?.randomUUID?.() || `req-${Date.now().toString(36)}`;
   let providerName = null;
   let modelUsed = null;
   // How much text has already gone out to the reader, so the caller knows whether
@@ -167,8 +187,6 @@ export async function handleChat({ messages, model = null, models = null, limit 
     body: {
       answer,
       mode,
-      provider: providerName,
-      model: modelUsed,
       sources: sourcesOf(retrieval.docs),
       guardrails: checks,
       retrieval: {
@@ -179,9 +197,11 @@ export async function handleChat({ messages, model = null, models = null, limit 
         docs: retrieval.docs.map(({ movie, score }) => ({ id: movie.id, title: movie.title, year: movie.year, genres: movie.genres || [], score: Number(score.toFixed(2)) })),
       },
       streamedChars: streamed,
-      timings,
       ...extra,
     },
+    // Diagnostics stay on the result object for the server and for tests; the
+    // response body never carries a provider name, a model id or a status code.
+    diagnostics: { requestId, provider: providerName, model: modelUsed, timings, failures },
     };
     if (key && status === 200) {
       if (answerCache.size >= ANSWER_CACHE_MAX) answerCache.delete(answerCache.keys().next().value);
@@ -411,7 +431,6 @@ export async function handleChat({ messages, model = null, models = null, limit 
   let notice;
   // Walk the provider chain: OpenRouter, then Groq, then the offline answerer.
   const chain = (Array.isArray(models) ? models : model ? [model] : []).filter(Boolean);
-  const failures = [];
   const startedAt = Date.now();
   if (chain.length) {
     const turn = [{ role: 'system', content: system }, ...history, { role: 'user', content: userTurn }];
@@ -463,14 +482,17 @@ export async function handleChat({ messages, model = null, models = null, limit 
       answer = offlineAnswer(question, docs, retrievalMode);
       mode = 'offline-fallback';
       providerName = chain[0].provider || null;
+      // The reader gets one calm sentence. What actually went wrong goes to the
+      // server log with a request id, never into the answer or the notice.
       notice = streamBroke
-        ? `The stream stopped partway (${failures.join(' | ')}), so the text on screen was replaced with the offline extractive answer.`
-        : `Every model provider failed (${failures.join(' | ')}), so this is the offline extractive answer.`;
+        ? 'The answer was cut off partway, so here it is taken straight from the catalogue instead.'
+        : 'The assistant is busy right now, so this answer comes straight from the catalogue.';
+      logFallback({ requestId, reason: streamBroke ? 'stream-interrupted' : 'providers-failed', failures, timings });
     }
   } else {
     answer = offlineAnswer(question, docs, retrievalMode);
     mode = 'offline';
-    notice = 'No model key is set (OPENROUTER_API_KEY or GROQ_API_KEY), so answers are extracted from the retrieved TMDB text instead of generated.';
+    notice = 'The assistant has no model configured on this deployment, so answers come straight from the catalogue.';
   }
 
   const answerAbuse = checkAbuse(answer, corpus.language);

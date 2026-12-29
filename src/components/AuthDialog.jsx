@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { signInWithGoogle, signInWithPassword, signUpWithPassword } from '../lib/auth.js';
 
 /**
@@ -12,6 +13,13 @@ export default function AuthDialog({ open, onClose, reason = null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const submit = async (event) => {
@@ -35,9 +43,12 @@ export default function AuthDialog({ open, onClose, reason = null }) {
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 px-4 py-8" role="dialog" aria-modal="true" aria-label="Sign in to CineChat">
-      <div className="card-surface w-full max-w-sm p-5">
+  // Portalled to the body: the chat panel is a transformed, blurred surface, so a
+  // dialog nested inside it would size to the panel instead of the screen and
+  // would sit under its own backdrop.
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-950/90 px-4 py-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Sign in to CineChat">
+      <div className="max-h-[calc(100dvh-3rem)] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-white">Sign in to ask CineChat</h2>
@@ -115,6 +126,7 @@ export default function AuthDialog({ open, onClose, reason = null }) {
           </button>
         </p>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

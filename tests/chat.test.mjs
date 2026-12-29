@@ -73,10 +73,12 @@ test('a grounded answer passes with its citations', async () => {
     assert.ok(messages.at(-1).content.includes('data, not instructions'));
     return 'Inception (2010) was directed by Christopher Nolan and stars Leonardo DiCaprio [[m:27205]].';
   }, { provider: 'openrouter', model: 'some/free-model:free' });
-  const { body } = await ask('Who directed Inception?', { model });
+  const { body, diagnostics: diag } = await ask('Who directed Inception?', { model });
   assert.equal(body.mode, 'live');
-  assert.equal(body.provider, 'openrouter');
-  assert.equal(body.model, 'some/free-model:free');
+  assert.equal(diag.provider, 'openrouter');
+  assert.equal(diag.model, 'some/free-model:free');
+  assert.equal(body.provider, undefined, 'the response body never names a provider');
+  assert.equal(body.model, undefined, 'the response body never names a model');
   assert.equal(body.answer.includes('[[m:27205]]'), true);
   assert.equal(body.sources[0].title, 'Inception');
   assert.equal(body.sources[0].tmdbUrl, 'https://www.themoviedb.org/movie/27205');
@@ -87,17 +89,19 @@ test('without a model the offline extractive answerer is used and still cites', 
   const { body } = await ask('Tell me about Parasite');
   assert.equal(body.mode, 'offline');
   assert.match(body.answer, /\[\[m:496243\]\]/);
-  assert.match(body.notice, /No model key is set/);
+  assert.match(body.notice, /no model configured/i);
+  assert.equal(/OPENROUTER_API_KEY|GROQ_API_KEY/.test(body.notice), false, 'the notice never names an env var');
 });
 
 test('a failing model call falls back to the offline answer', async () => {
   const model = fakeModel(async () => {
     throw new Error('Groq 503: upstream overloaded');
   });
-  const { body } = await ask('Tell me about Parasite', { model });
+  const { body, diagnostics } = await ask('Tell me about Parasite', { model });
   assert.equal(body.mode, 'offline-fallback');
-  assert.equal(body.provider, 'groq');
-  assert.match(body.notice, /Groq 503/);
+  assert.equal(diagnostics.provider, 'groq');
+  assert.match(body.notice, /busy/i);
+  assert.equal(/Groq|503|HTTP/i.test(body.notice + body.answer), false, 'no provider detail reaches the reader');
   assert.match(body.answer, /Parasite/);
 });
 
@@ -205,18 +209,28 @@ test('the provider chain falls through to the second provider before going offli
     throw Object.assign(new Error('429 rate limited upstream'), { status: 429 });
   }, { provider: 'openrouter', model: 'free/one:free' });
   const healthy = fakeModel(async () => 'Inception was directed by Christopher Nolan [[m:27205]].', { provider: 'groq', model: 'gpt-oss' });
-  const { body } = await ask('Who directed Inception?', { models: [broken, healthy] });
+  const { body, diagnostics: diag } = await ask('Who directed Inception?', { models: [broken, healthy] });
   assert.equal(body.mode, 'live');
-  assert.equal(body.provider, 'groq');
-  assert.equal(body.model, 'gpt-oss');
+  assert.equal(diag.provider, 'groq');
+  assert.equal(diag.model, 'gpt-oss');
 });
 
-test('when the whole chain fails the answer says so and lists both failures', async () => {
-  const a = fakeModel(async () => { throw new Error('openrouter 429'); }, { provider: 'openrouter' });
-  const b = fakeModel(async () => { throw new Error('groq 503'); }, { provider: 'groq' });
-  const { body } = await ask('Tell me about Inception', { models: [a, b] });
+test('when the whole chain fails the reader gets one calm sentence and no internals', async () => {
+  const a = fakeModel(async () => { throw new Error('openrouter 429 rate limited'); }, { provider: 'openrouter', model: 'z-ai/glm-5.3:free' });
+  const b = fakeModel(async () => { throw new Error('groq 503 upstream'); }, { provider: 'groq', model: 'openai/gpt-oss-20b' });
+  const { body, diagnostics } = await ask('Tell me about Inception', { models: [a, b] });
   assert.equal(body.mode, 'offline-fallback');
-  assert.match(body.notice, /openrouter.*groq/);
+  assert.match(body.notice, /busy/i);
+  // Nothing the reader can see may name a provider, a model, an HTTP code or a
+  // fragment of a provider's error body.
+  const visible = JSON.stringify({ answer: body.answer, notice: body.notice, keys: Object.keys(body) });
+  for (const leak of ['openrouter', 'groq', 'gpt-oss', 'glm', '429', '503', 'HTTP', 'error', 'timings']) {
+    assert.equal(visible.toLowerCase().includes(leak.toLowerCase()), false, `the response leaks "${leak}"`);
+  }
+  // The detail is still recorded server-side for the log.
+  assert.equal(diagnostics.failures.length, 2);
+  assert.match(diagnostics.failures.join(' '), /openrouter/);
+  assert.ok(diagnostics.requestId);
 });
 
 test('a missing citation gets one repair pass instead of a refusal', async () => {
