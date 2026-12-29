@@ -99,7 +99,8 @@ test('a failing model call falls back to the offline answer', async () => {
   });
   const { body, diagnostics } = await ask('Tell me about Parasite', { model });
   assert.equal(body.mode, 'offline-fallback');
-  assert.equal(diagnostics.provider, 'groq');
+  assert.equal(diagnostics.provider, null, 'no provider answered, so none is credited');
+  assert.match(diagnostics.failures.join(' '), /groq/);
   assert.match(body.notice, /busy/i);
   assert.equal(/Groq|503|HTTP/i.test(body.notice + body.answer), false, 'no provider detail reaches the reader');
   assert.match(body.answer, /Parasite/);
