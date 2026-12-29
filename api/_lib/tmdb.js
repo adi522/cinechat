@@ -82,7 +82,7 @@ export async function watchProviders(id, region = process.env.TMDB_REGION || 'IN
  * assistant can answer instead of refusing. Same corpus shape as everything
  * else, so citations, prompts and the fabrication check treat it identically.
  */
-export async function discoverFilms({ genres = [], language = null, minVotes = 150, limit = 8 } = {}) {
+export async function discoverFilms({ genres = [], language = null, minVotes = 60, limit = 8 } = {}) {
   if (!hasTmdb()) return [];
   const table = await genreNames();
   const ids = genres
@@ -391,7 +391,11 @@ export async function resolveFilm(query) {
     const search = await tmdb('/search/movie', { query, include_adult: 'false', page: 1 });
     const best = (search.results || []).filter((r) => r.title).sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
     if (!best) return null;
-    const details = await tmdb(`/movie/${best.id}`, { append_to_response: 'credits,keywords,videos,watch/providers' });
+    // Only what an answer needs. Asking for watch providers as well made this call
+    // slow enough that it sometimes timed out, and a timeout here is a refusal to
+    // the reader for a film TMDB had already found.
+    const fetchDetails = () => tmdb(`/movie/${best.id}`, { append_to_response: 'credits,keywords,videos' });
+    const details = await fetchDetails().catch(() => fetchDetails());
     const shaped = shapeMovie(details, process.env.TMDB_REGION || 'IN');
     // A corpus-shaped object so retrieval, citations and prompts treat a fetched
     // film exactly like an indexed one.

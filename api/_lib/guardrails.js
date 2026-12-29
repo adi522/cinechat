@@ -53,6 +53,7 @@ const OFF_TOPIC_STRONG = [
   /\b(translate|proofread|rewrite)\b[^.]{0,40}\b(into|in)\b\s+(hindi|marathi|spanish|french|german|english)\b/,
   /\b(breakup|relationship advice|my (girlfriend|boyfriend|wife|husband|crush|boss|manager)|feel (sad|anxious|depressed)|therapy)\b/,
   /\b(homework|assignment|exam|maths? problem|solve for x|integral|derivative)\b/,
+  /\b(what('s| is)\s+)?\d+\s*(\+|-|\*|\/|x|times|plus|minus)\s*\d+\b/,
   /\b(medical|symptom|diagnos|prescription|lawyer|legal advice|visa|passport|resume|cover letter|interview prep)\b/,
   /\b(bitcoin|crypto|nft|stock tip)\b/,
 ];
