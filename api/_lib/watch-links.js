@@ -45,6 +45,8 @@ function monetisationFrom(alt, href) {
 }
 
 function providerFrom(alt) {
+  // The server-rendered label reads "Watch Star Wars on JioHotstar"; the image
+  // alt says the same thing when a page carries one.
   const match = /\bon\s+(.+)$/i.exec((alt || '').trim());
   return match ? match[1].trim() : null;
 }
@@ -64,8 +66,9 @@ export function parseWatchLinks(html) {
     const hrefMatch = /href="([^"]*click\.justwatch\.com[^"]*)"/i.exec(chunk);
     if (!hrefMatch) continue;
     const href = hrefMatch[1].replace(/&amp;/g, '&');
-    const altMatch = /alt="([^"]*)"/i.exec(chunk);
-    const alt = altMatch ? altMatch[1].replace(/&amp;/g, '&') : '';
+    const labelMatch = /aria-label="([^"]*)"/i.exec(chunk) || /alt="([^"]*)"/i.exec(chunk);
+    const label = labelMatch ? labelMatch[1].replace(/&amp;/g, '&') : '';
+    const wrapper = /class="wrapper\s+([a-z]+)"/i.exec(chunk);
     let url;
     try {
       url = new URL(href).searchParams.get('r');
@@ -73,12 +76,12 @@ export function parseWatchLinks(html) {
       continue;
     }
     if (!url || !/^https?:\/\//i.test(url)) continue;
-    const provider = providerFrom(alt);
+    const provider = providerFrom(label);
     if (!provider) continue;
     const key = `${provider}|${url}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    links.push({ provider, monetisation: monetisationFrom(alt, href), url });
+    links.push({ provider, monetisation: (wrapper ? wrapper[1].toLowerCase() : null) || monetisationFrom(label, href), url });
   }
   return links;
 }

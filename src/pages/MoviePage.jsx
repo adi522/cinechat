@@ -26,7 +26,7 @@ function ProviderGroup({ label, providers, links }) {
   // A chip goes to its own provider when the TMDB watch page gave us that
   // provider's real destination; otherwise it stays a plain label and the
   // "Full listings on TMDB" link below is the way through.
-  const hrefFor = (name) => (links || []).find((l) => l.provider === name)?.url || null;
+  const hrefFor = (name) => (links || []).find((l) => l.provider.toLowerCase() === String(name).toLowerCase())?.url || null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="w-12 shrink-0 text-[10.5px] uppercase tracking-wider text-slate-500">{label}</span>

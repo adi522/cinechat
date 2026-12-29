@@ -6,9 +6,9 @@ import { parseWatchLinks } from '../api/_lib/watch-links.js';
 const PAGE = `
 <div class="ott_provider"><h3>Stream</h3><div><ul class="providers">
   <li class="ott_filter_best_price ott_filter_hd"><div>
-    <a class="relative" href="https://click.justwatch.com/a?cx=eyJwcm92aWRlciI6Ikppb0hvdHN0YXIiLCJtb25ldGl6YXRpb25UeXBlIjoiZmxhdHJhdGUifQ&amp;r=https%3A%2F%2Fwww.hotstar.com%2Fin%2Fmovies%2Fstar-wars-a-new-hope%2F1260016021&amp;uct_country=in">
-      <img alt="Now Streaming on JioHotstar">
-    </a>
+    <a class="relative" href="https://click.justwatch.com/a?cx=x&amp;r=https%3A%2F%2Fwww.hotstar.com%2Fin%2Fmovies%2Fstar-wars-a-new-hope%2F1260016021&amp;uct_country=in" aria-label="Watch Star Wars on JioHotstar" target="_blank" rel="noopener">
+      <img src="https://media.themoviedb.org/t/p/original/x.png">
+    </a><span class="wrapper flatrate"></span>
   </div></li>
   <li class="ott_filter_best_price ott_filter_sd"><div>
     <a class="relative" href="https://click.justwatch.com/a?cx=x&amp;r=https%3A%2F%2Fmoviesandtv.myvi.in%2Fmovie%2Fstar-wars-a-new-hope&amp;uct_country=in">
@@ -18,9 +18,9 @@ const PAGE = `
 </ul></div></div>
 <div class="ott_provider"><h3>Buy</h3><div><ul class="providers">
   <li class="ott_filter_best_price ott_filter_sd"><div>
-    <a class="relative" href="https://click.justwatch.com/a?cx=x&amp;r=https%3A%2F%2Fwww.youtube.com%2Fresults%3Fsearch_query%3DStar%2BWars&amp;uct_country=in">
-      <img alt="Buy on YouTube">
-    </a>
+    <a class="relative" href="https://click.justwatch.com/a?cx=x&amp;r=https%3A%2F%2Fwww.youtube.com%2Fresults%3Fsearch_query%3DStar%2BWars&amp;uct_country=in" aria-label="Buy Star Wars on YouTube">
+      <img src="https://media.themoviedb.org/t/p/original/y.png">
+    </a><span class="wrapper buy"></span>
   </div></li>
 </ul></div></div>
 `;
