@@ -231,7 +231,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
     return { status: cached.status, body: { ...cached.body, cached: true } };
   }
   // Then the shared cache, which any user may have filled.
-  shareKey = key ? sharedKey({ messages, locale: process.env.TMDB_REGION || 'IN', catalogueVersion: corpus.builtAt || 'v0' }) : null;
+  shareKey = key ? sharedKey({ messages, locale: process.env.TMDB_REGION || 'IN', catalogueVersion: corpus.meta?.builtAt || 'v0' }) : null;
   if (shareKey) {
     const shared = await sharedGet(shareKey);
     if (shared && isShareable(shared)) {
