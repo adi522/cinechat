@@ -15,10 +15,12 @@ export const getMovie = (id, region = 'IN') => fetch(`/api/movie?id=${encodeURIC
 
 export const getPerson = (id) => fetch(`/api/person?id=${encodeURIComponent(id)}`).then(json);
 
-export const postChat = (messages) =>
+const authHeaders = (accessToken) => (accessToken ? { Authorization: `Bearer ${accessToken}` } : {});
+
+export const postChat = (messages, { accessToken = null } = {}) =>
   fetch('/api/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
     body: JSON.stringify({ messages }),
   }).then(json);
 
@@ -27,15 +29,21 @@ export const postChat = (messages) =>
  * finished text differs from what was streamed, so swap it out) and `done` (the
  * full result: sources, mode, provider). Resolves with the `done` payload.
  */
-export async function postChatStream(messages, { onToken, onReplace, focus = null, focusKind = null } = {}) {
+export async function postChatStream(messages, { onToken, onReplace, focus = null, focusKind = null, accessToken = null } = {}) {
   const res = await fetch('/api/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(accessToken) },
     body: JSON.stringify({ messages, stream: true, ...(focus ? { focus, focusKind } : {}) }),
   });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    // The caller needs to know this one is a sign-in problem, not a failure.
+    err.status = res.status;
+    err.signInRequired = Boolean(data.signInRequired);
+    err.rateLimited = Boolean(data.rateLimited);
+    err.retryAfter = data.retryAfter || null;
+    throw err;
   }
 
   const reader = res.body.getReader();

@@ -150,6 +150,37 @@ the right film, but a vague one ("the plot of a movie about dreams") surfaces
 films that merely repeat the words. The next improvement is field weighting
 (title and cast above overview) before any embedding work.
 
+## Who may ask, and how often
+
+Browsing is public: the catalogue, search, film and person pages need no account.
+The assistant does. A visitor who is not signed in still sees the panel, but the
+composer is replaced with a sign-in prompt and the API answers 401 to any chat
+request that arrives without a token - the check is on the server, so a disabled
+input is not the only thing standing in the way.
+
+Sign-in is Supabase Auth, which gives Google and email/password from one client.
+Verification happens in the function: HS256 against `SUPABASE_JWT_SECRET` when
+that is set, otherwise against the project's `/auth/v1/user` endpoint.
+
+Every question costs one token from two buckets: one keyed by user id, one keyed
+by client IP. Both must allow it. The bucket holds 60 tokens and refills one per
+second, which is why the limit is a bucket and not a fixed window: a fixed window
+lets a client spend a full allowance at the end of one minute and another at the
+start of the next, 120 requests in about three seconds. `tests/ratelimit.test.mjs`
+and `tests/chat-gate.test.mjs` both reproduce that boundary and assert that only
+the three refilled tokens are spendable.
+
+The buckets live in Upstash Redis over its REST API, because each invocation is a
+fresh process and in-process memory enforces nothing across them. The same
+algorithm runs in memory when Redis is not configured, which is honest for a dev
+server and is never described as a global limit. If Redis is unreachable the
+request proceeds and the response is marked degraded rather than the assistant
+going down for a cache hiccup.
+
+With no Supabase variables set, the app runs open with a line in the panel saying
+so: that keeps a clone usable without an account and keeps the deployed site
+honest about which mode it is in.
+
 ## Answering a kind of film, not a title
 
 A question like "sci fi movie" names a genre, not a film, and that distinction is

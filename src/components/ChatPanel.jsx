@@ -65,7 +65,23 @@ function Sources({ sources }) {
   );
 }
 
-export default function ChatPanel({ open, onClose, messages, busy, onAsk, error, subject = null }) {
+export default function ChatPanel({
+  open,
+  onClose,
+  messages,
+  busy,
+  onAsk,
+  error,
+  subject = null,
+  authEnabled = false,
+  signedIn = true,
+  userEmail = null,
+  onRequestSignIn = () => {},
+  onSignOut = () => {},
+}) {
+  // The assistant needs a signed-in person; the catalogue does not. When auth is
+  // configured and nobody is signed in, the composer becomes a sign-in prompt.
+  const locked = authEnabled && !signedIn;
   const [draft, setDraft] = useState('');
   const scrollRef = useRef(null);
 
@@ -124,7 +140,7 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
                   <button
                     key={item.label}
                     type="button"
-                    onClick={() => onAsk(item.ask, subject?.id)}
+                    onClick={() => (locked ? onRequestSignIn() : onAsk(item.ask, subject?.id))}
                     className="block w-full rounded-lg border border-white/5 bg-white/[0.03] px-3 py-2 text-left text-xs text-slate-300 transition hover:border-ember-400/40 hover:text-white"
                   >
                     {item.label}
@@ -168,6 +184,20 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
         {error ? <p className="rounded-lg border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-300">{error}</p> : null}
       </div>
 
+      {locked ? (
+        <div className="border-t border-white/5 p-3">
+          <div className="rounded-xl border border-white/10 bg-ink-900/80 px-3 py-3">
+            <p className="text-xs text-slate-400">Sign in to ask CineChat a question. Browsing the catalogue stays open to everyone.</p>
+            <button
+              type="button"
+              onClick={onRequestSignIn}
+              className="mt-2 w-full rounded-lg bg-ember-500 px-3 py-2 text-sm font-semibold text-ink-900 hover:bg-ember-400"
+            >
+              Sign in
+            </button>
+          </div>
+        </div>
+      ) : (
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -203,7 +233,14 @@ export default function ChatPanel({ open, onClose, messages, busy, onAsk, error,
             <SendIcon className="h-4 w-4" />
           </button>
         </div>
+        {signedIn && userEmail ? (
+          <p className="mt-1.5 flex items-center justify-between text-[11px] text-slate-600">
+            <span>Signed in as {userEmail}</span>
+            <button type="button" onClick={onSignOut} className="hover:text-slate-400">Sign out</button>
+          </p>
+        ) : null}
       </form>
+      )}
     </section>
   );
 }

@@ -6,6 +6,8 @@ import MoviePage from './pages/MoviePage.jsx';
 import PersonPage from './pages/PersonPage.jsx';
 import { ChatIcon, FilmIcon } from './components/Icons.jsx';
 import { postChatStream } from './lib/api.js';
+import AuthDialog from './components/AuthDialog.jsx';
+import { authEnabled, currentSession, onAuthChange, signOut } from './lib/auth.js';
 
 const ChatContext = createContext({ ask: () => {}, askAbout: () => {}, setSubject: () => {} });
 
@@ -38,6 +40,24 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [chatError, setChatError] = useState(null);
   const [subject, setSubject] = useState(null);
+  const [session, setSession] = useState(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  // The token is read at send time, so a refreshed session is used without
+  // re-creating the ask callback.
+  const sessionRef = useRef(null);
+  sessionRef.current = session;
+
+  useEffect(() => {
+    let live = true;
+    currentSession().then((s) => {
+      if (live) setSession(s);
+    });
+    const off = onAuthChange((s) => setSession(s));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
   // `ask` is memoised, so it reads the current subject through a ref rather than
   // a value captured on the first render.
   const subjectRef = useRef(subject);
@@ -77,6 +97,7 @@ export default function App() {
     let replaced = null;
     try {
       const data = await postChatStream([...history, { role: 'user', content: question }], {
+        accessToken: sessionRef.current?.access_token || null,
         focus,
         focusKind:
           focusKind ||
@@ -107,6 +128,9 @@ export default function App() {
     } catch (err) {
       setMessages((cur) => cur.slice(0, -1));
       setChatError(err.message);
+      // The API says when the problem is "who are you" rather than "something
+      // broke", so the dialog opens instead of leaving a dead error line.
+      if (err.signInRequired) setAuthOpen(true);
     } finally {
       setBusy(false);
     }
@@ -129,12 +153,18 @@ export default function App() {
       onAsk={ask}
       error={chatError}
       subject={subject}
+      authEnabled={authEnabled}
+      signedIn={Boolean(session)}
+      userEmail={session?.user?.email || null}
+      onRequestSignIn={() => setAuthOpen(true)}
+      onSignOut={() => signOut()}
     />
   );
 
   return (
     <ChatContext.Provider value={{ ask, askAbout, setSubject }}>
       <ScrollToTop />
+      <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
       <div className="app-bg min-h-screen">
         <header className="sticky top-0 z-30 border-b border-white/5 bg-ink-900/85 backdrop-blur">
           <div className="mx-auto flex max-w-7xl items-center gap-2.5 px-4 py-3 sm:px-6">

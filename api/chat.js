@@ -1,10 +1,20 @@
 import { handleChat } from './_lib/chat-core.js';
 import { createGenerationChain } from './_lib/providers.js';
 import { readJsonBody, sendJson } from './_lib/http.js';
+import { authorizeChat } from './_lib/chat-gate.js';
+import { clientIp } from './_lib/auth.js';
 
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return sendJson(res, 204, {});
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST with {"messages":[...]}' });
+
+  // The catalogue is public; the assistant is not. One gate for both the JSON
+  // and the streamed path, before any work is done.
+  const gate = await authorizeChat({ headers: req.headers || {}, ip: clientIp(req.headers || {}, req.socket?.remoteAddress || '') });
+  if (!gate.ok) {
+    if (gate.headers?.['Retry-After']) res.setHeader('Retry-After', gate.headers['Retry-After']);
+    return sendJson(res, gate.status, gate.body);
+  }
 
   let body;
   try {
