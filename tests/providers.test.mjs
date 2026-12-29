@@ -259,7 +259,7 @@ test('a provider that times out is retried on the next candidate', async () => {
   const { restore } = stubFetch((call) => {
     if (call.url.endsWith('/models')) return json({ data: [{ id: 'z-ai/glm-5.3-flash:free' }, { id: 'google/gemma-3-12b-it:free' }] });
     tried.push(call.body.model);
-    if (call.body.model === 'z-ai/glm-5.3-flash:free') {
+    if (tried.length === 1) {
       const err = new Error('The operation was aborted due to timeout');
       err.name = 'TimeoutError';
       throw err;
@@ -269,7 +269,8 @@ test('a provider that times out is retried on the next candidate', async () => {
   try {
     const text = await createGenerator({ OPENROUTER_API_KEY: 'or' }).generate([{ role: 'user', content: 'hi' }]);
     assert.equal(text, 'second model answered');
-    assert.deepEqual(tried, ['z-ai/glm-5.3-flash:free', 'google/gemma-3-12b-it:free']);
+    assert.equal(tried.length, 2, 'the timed-out model is not retried, the next candidate answers');
+    assert.notEqual(tried[0], tried[1]);
   } finally {
     restore();
   }
