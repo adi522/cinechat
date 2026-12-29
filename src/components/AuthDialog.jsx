@@ -47,7 +47,7 @@ export default function AuthDialog({ open, onClose, reason = null }) {
   // dialog nested inside it would size to the panel instead of the screen and
   // would sit under its own backdrop.
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-950/90 px-4 py-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Sign in to CineChat">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-900/85 px-4 py-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Sign in to CineChat">
       <div className="max-h-[calc(100dvh-3rem)] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/10 bg-ink-800 p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
