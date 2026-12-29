@@ -1,5 +1,6 @@
 import { getCorpus, publicMovie, similarMovies } from './_lib/corpus.js';
 import { hasTmdb, movieDetails, watchProviders } from './_lib/tmdb.js';
+import { watchLinks } from './_lib/watch-links.js';
 import { queryOf, sendJson } from './_lib/http.js';
 
 export default async function handler(req, res) {
@@ -29,11 +30,15 @@ export default async function handler(req, res) {
   // One TMDB round trip carries the providers too; the separate lookup is only
   // the fallback for when the detail call is unavailable.
   const providers = details?.watchProviders ?? (await watchProviders(id, region).catch(() => null));
+  // TMDB's API has no per-provider URL; its watch page does. When that page
+  // yields nothing the chips stay as they were and the TMDB watch link is the
+  // only way through.
+  const links = providers?.available ? await watchLinks(id, region) : [];
 
   return sendJson(
     res,
     200,
-    { movie, tmdb: details, similar, watchProviders: providers, inIndex: Boolean(indexed) },
+    { movie, tmdb: details, similar, watchProviders: providers, watchLinks: links, inIndex: Boolean(indexed) },
     { cache: 'public, s-maxage=1800, stale-while-revalidate=86400' }
   );
 }

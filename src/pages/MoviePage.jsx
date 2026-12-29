@@ -21,17 +21,39 @@ function Fact({ label, value }) {
   );
 }
 
-function ProviderGroup({ label, providers }) {
+function ProviderGroup({ label, providers, links }) {
   if (!providers || !providers.length) return null;
+  // A chip goes to its own provider when the TMDB watch page gave us that
+  // provider's real destination; otherwise it stays a plain label and the
+  // "Full listings on TMDB" link below is the way through.
+  const hrefFor = (name) => (links || []).find((l) => l.provider === name)?.url || null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="w-12 shrink-0 text-[10.5px] uppercase tracking-wider text-slate-500">{label}</span>
-      {providers.map((p) => (
-        <span key={`${label}-${p.name}`} className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300">
-          {p.logo ? <img src={p.logo} alt="" className="h-4 w-4 rounded" loading="lazy" /> : null}
-          {p.name}
-        </span>
-      ))}
+      {providers.map((p) => {
+        const href = hrefFor(p.name);
+        const inner = (
+          <>
+            {p.logo ? <img src={p.logo} alt="" className="h-4 w-4 rounded" loading="lazy" /> : null}
+            {p.name}
+          </>
+        );
+        return href ? (
+          <a
+            key={`${label}-${p.name}`}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 transition hover:border-ember-400/40 hover:text-ember-300"
+          >
+            {inner}
+          </a>
+        ) : (
+          <span key={`${label}-${p.name}`} className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300">
+            {inner}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -77,7 +99,7 @@ export default function MoviePage() {
     );
   }
 
-  const { movie, tmdb, similar, watchProviders, inIndex } = data;
+  const { movie, tmdb, similar, watchProviders, watchLinks: providerLinks, inIndex } = data;
   return (
     <MovieView
       data={data}
@@ -87,7 +109,7 @@ export default function MoviePage() {
 }
 
 function MovieView({ data, askAbout }) {
-  const { movie, tmdb, similar, watchProviders, inIndex } = data;
+  const { movie, tmdb, similar, watchProviders, watchLinks: providerLinks, inIndex } = data;
   // The chat panel follows the page: heading, suggestions and the focus id.
   usePageSubject({
     kind: 'film',
@@ -273,10 +295,10 @@ function MovieView({ data, askAbout }) {
           </p>
         ) : providers.available ? (
           <div className="mt-2 space-y-1.5">
-            <ProviderGroup label="Stream" providers={providers.flatrate} />
-            <ProviderGroup label="Free" providers={providers.free} />
-            <ProviderGroup label="Rent" providers={providers.rent} />
-            <ProviderGroup label="Buy" providers={providers.buy} />
+            <ProviderGroup label="Stream" providers={providers.flatrate} links={providerLinks} />
+            <ProviderGroup label="Free" providers={providers.free} links={providerLinks} />
+            <ProviderGroup label="Rent" providers={providers.rent} links={providerLinks} />
+            <ProviderGroup label="Buy" providers={providers.buy} links={providerLinks} />
             {!providers.flatrate?.length && !providers.rent?.length && !providers.free?.length ? (
               <p className="text-xs text-slate-500">No listings for this region right now.</p>
             ) : null}
