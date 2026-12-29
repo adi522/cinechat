@@ -299,12 +299,14 @@ test('gemini model ranking prefers a fast flash model and drops non-chat endpoin
   const ranked = rankGeminiModels([
     'text-embedding-004',
     'gemini-2.5-flash-lite',
-    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3-flash-preview',
     'gemini-2.5-pro',
     'imagen-4',
     'gemini-2.5-flash',
   ]);
-  assert.equal(ranked[0], 'gemini-3.8-flash');
+  assert.equal(ranked[0], 'gemini-3.5-flash-lite');
+  assert.equal(ranked.includes('gemini-3-flash-preview'), false, 'previews are not used for a demo');
   assert.equal(ranked.includes('text-embedding-004'), false);
   assert.equal(ranked.includes('imagen-4'), false);
   assert.equal(ranked.includes('gemini-2.5-flash'), true);

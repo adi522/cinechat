@@ -20,16 +20,19 @@ const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai';
 
 // Gemini's free tier is per project and the model list moves, so the model is
 // resolved from the account's own /models at runtime and ranked by family.
-export const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
+export const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_PREFERRED_PATTERNS = [
-  /^gemini-3\.\d+-flash$/i,
-  /^gemini-3\.\d+-flash-lite$/i,
-  /^gemini-2\.5-flash$/i,
+  /^gemini-3\.5-flash$/i,
+  /^gemini-3\.5-flash-lite$/i,
   /^gemini-flash-latest$/i,
-  /^gemini-2\.0-flash$/i,
+  /^gemini-flash-lite-latest$/i,
+  /^gemini-3\.\d+-flash$/i,
+  /^gemini-2\.5-flash$/i,
   /^gemini-2\.5-flash-lite$/i,
 ];
-const GEMINI_NOT_CHAT = /(embedding|imagen|veo|tts|audio|live|learnlm|thinking|image)/i;
+// Previews, media models and the retired 2.5 generation are not what a chat
+// demo should spend its free-tier quota on.
+const GEMINI_NOT_CHAT = /(embedding|imagen|veo|tts|audio|live|learnlm|thinking|image|transcribe|lyria|antigravity|preview|native-audio|2\.0-flash)/i;
 
 // Groq: this key does not have llama-3.3-70b-versatile. gpt-oss-20b is the
 // default because the 120b model reasons for several seconds before its first
