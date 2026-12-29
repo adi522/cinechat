@@ -34,27 +34,8 @@ const json = (obj, status = 200) => ({
   text: async () => JSON.stringify(obj),
 });
 
-test('NVIDIA fails fast when no model can be resolved for the key', async () => {
-  // Its /models list is not reachable for this key, so guessing a model name is a
-  // guaranteed 404 and a wasted round trip inside every request.
-  const calls = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
-    calls.push(String(url));
-    return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
-  };
-  try {
-    const gen = createGenerator({ NVIDIA_API_KEY: 'nv' });
-    await assert.rejects(() => gen.generate([{ role: 'user', content: 'hi' }]));
-    assert.equal(calls.length, 1, 'only the model list is attempted, no chat call');
-  } finally {
-    globalThis.fetch = realFetch;
-    resetModelCache();
-  }
-});
-
 test('provider chain order: Groq, then NVIDIA, then OpenRouter, then offline', async () => {
-  const all = createGenerationChain({ NVIDIA_API_KEY: 'nv', GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' });
+  const all = createGenerationChain({ NVIDIA_API_KEY: 'nv', NVIDIA_MODEL: 'meta/llama-3.3-70b-instruct', GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' });
   assert.deepEqual(all.map((g) => g.provider), ['groq', 'nvidia', 'openrouter']);
   assert.deepEqual(createGenerationChain({ GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' }).map((g) => g.provider), ['groq', 'openrouter']);
   assert.equal(createGenerator({ GROQ_API_KEY: 'gq', OPENROUTER_API_KEY: 'or' }).provider, 'groq');
@@ -69,7 +50,7 @@ test('NVIDIA uses the OpenAI-compatible shape at the NVIDIA base URL', async () 
     return json({ choices: [{ message: { content: 'from nvidia' } }] });
   });
   try {
-    const gen = createGenerator({ NVIDIA_API_KEY: 'nv' });
+    const gen = createGenerator({ NVIDIA_API_KEY: 'nv', NVIDIA_MODEL: 'meta/llama-3.3-70b-instruct' });
     assert.equal(await gen.generate([{ role: 'user', content: 'hi' }]), 'from nvidia');
     const completion = calls.find((c) => c.url.endsWith('/chat/completions'));
     assert.equal(completion.url, 'https://integrate.api.nvidia.com/v1/chat/completions');
@@ -86,31 +67,40 @@ test('NVIDIA catalogue ranking prefers instruct families and drops non-chat endp
   assert.ok(!ranked.includes('nvidia/embed-qa-4'));
 });
 
-test('a retired NVIDIA model falls through to the next one', async () => {
+test('NVIDIA stays out of the chain unless NVIDIA_MODEL names a model it serves', async () => {
+  assert.deepEqual(createGenerationChain({ NVIDIA_API_KEY: 'nv', GROQ_API_KEY: 'gq' }).map((g) => g.provider), ['groq']);
+  assert.equal(createGenerator({ NVIDIA_API_KEY: 'nv' }), null);
+  const withModel = createGenerationChain({ NVIDIA_API_KEY: 'nv', NVIDIA_MODEL: 'meta/llama-3.3-70b-instruct' });
+  assert.deepEqual(withModel.map((g) => g.provider), ['nvidia']);
+});
+
+test('an NVIDIA model that 404s surfaces the error instead of guessing another id', async () => {
   resetModelCache();
   const tried = [];
   const { restore } = stubFetch((call) => {
-    if (call.url.endsWith('/models')) return json({ data: [{ id: 'meta/llama-3.3-70b-instruct' }, { id: 'mistralai/mixtral-8x7b-instruct' }] });
+    if (call.url.endsWith('/models')) return json({ data: [{ id: 'meta/llama-3.3-70b-instruct' }] });
     tried.push(call.body.model);
-    if (call.body.model === 'meta/llama-3.3-70b-instruct') return json({ error: 'gone' }, 404);
-    return json({ choices: [{ message: { content: 'second nvidia model' } }] });
+    return json({ error: 'gone' }, 404);
   });
   try {
-    const gen = createGenerator({ NVIDIA_API_KEY: 'nv' });
-    assert.equal(await gen.generate([{ role: 'user', content: 'hi' }]), 'second nvidia model');
-    assert.deepEqual(tried, ['meta/llama-3.3-70b-instruct', 'mistralai/mixtral-8x7b-instruct']);
+    const gen = createGenerator({ NVIDIA_API_KEY: 'nv', NVIDIA_MODEL: 'meta/llama-3.3-70b-instruct' });
+    await assert.rejects(() => gen.generate([{ role: 'user', content: 'hi' }]));
+    assert.deepEqual(tried, ['meta/llama-3.3-70b-instruct'], 'the named model is tried once, no guessed ids after it');
   } finally {
     restore();
   }
 });
 
-test('health resolves the NVIDIA model when NVIDIA is the only key', async () => {
+test('health does not claim an NVIDIA model the key is not served', async () => {
   resetModelCache();
   const { restore } = stubFetch(() => json({ data: [{ id: 'meta/llama-3.3-70b-instruct' }] }));
   try {
-    const gen = await describeGeneration({ NVIDIA_API_KEY: 'nv' });
-    assert.equal(gen.provider, 'nvidia');
-    assert.equal(gen.model, 'meta/llama-3.3-70b-instruct');
+    // Without NVIDIA_MODEL the provider is not in the chain at all, so health says
+    // offline rather than advertising a model that 404s.
+    assert.deepEqual(await describeGeneration({ NVIDIA_API_KEY: 'nv' }), { mode: 'offline', provider: null, model: null });
+    const withModel = await describeGeneration({ NVIDIA_API_KEY: 'nv', NVIDIA_MODEL: 'meta/llama-3.3-70b-instruct' });
+    assert.equal(withModel.provider, 'nvidia');
+    assert.equal(withModel.model, 'meta/llama-3.3-70b-instruct');
   } finally {
     restore();
   }
@@ -267,9 +257,9 @@ test('a provider that times out is retried on the next candidate', async () => {
   resetModelCache();
   const tried = [];
   const { restore } = stubFetch((call) => {
-    if (call.url.endsWith('/models')) return json({ data: [{ id: 'z-ai/glm-5.3-flash' }, { id: 'google/gemma-3-12b-it' }] });
+    if (call.url.endsWith('/models')) return json({ data: [{ id: 'z-ai/glm-5.3-flash:free' }, { id: 'google/gemma-3-12b-it:free' }] });
     tried.push(call.body.model);
-    if (call.body.model === 'z-ai/glm-5.3-flash') {
+    if (call.body.model === 'z-ai/glm-5.3-flash:free') {
       const err = new Error('The operation was aborted due to timeout');
       err.name = 'TimeoutError';
       throw err;
@@ -277,9 +267,9 @@ test('a provider that times out is retried on the next candidate', async () => {
     return json({ choices: [{ message: { content: 'second model answered' } }] });
   });
   try {
-    const text = await createGenerator({ NVIDIA_API_KEY: 'nv' }).generate([{ role: 'user', content: 'hi' }]);
+    const text = await createGenerator({ OPENROUTER_API_KEY: 'or' }).generate([{ role: 'user', content: 'hi' }]);
     assert.equal(text, 'second model answered');
-    assert.deepEqual(tried, ['z-ai/glm-5.3-flash', 'google/gemma-3-12b-it']);
+    assert.deepEqual(tried, ['z-ai/glm-5.3-flash:free', 'google/gemma-3-12b-it:free']);
   } finally {
     restore();
   }

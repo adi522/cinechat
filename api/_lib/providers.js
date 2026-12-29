@@ -101,7 +101,7 @@ export function resetModelCache() {
   nvidiaCache = { at: 0, ids: [] };
 }
 
-async function nvidiaModels({ apiKey, timeoutMs = 8000 } = {}) {
+async function nvidiaModels({ apiKey, timeoutMs = 2500 } = {}) {
   if (nvidiaCache.ids.length && Date.now() - nvidiaCache.at < MODEL_CACHE_MS) return nvidiaCache.ids;
   const res = await fetch(`${NVIDIA_BASE}/models`, {
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -137,7 +137,7 @@ export async function resolveNvidiaModel(env = process.env) {
   }
 }
 
-async function openrouterFreeModels({ apiKey, timeoutMs = 8000 } = {}) {
+async function openrouterFreeModels({ apiKey, timeoutMs = 2500 } = {}) {
   if (modelCache.ids.length && Date.now() - modelCache.at < MODEL_CACHE_MS) return modelCache.ids;
   const res = await fetch(`${OPENROUTER_BASE}/models`, {
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -297,7 +297,9 @@ function createOpenRouter({ apiKey, model }) {
       for (const candidate of candidates) {
         try {
           const text = await postChatCompletion({
-            timeoutMs: 12000,
+            // Bounded: a provider that will not answer must hand over quickly, not
+            // hold the reader for the length of its own timeout.
+            timeoutMs: 4000,
             baseUrl: OPENROUTER_BASE,
             apiKey,
             model: candidate,
@@ -483,7 +485,11 @@ export function createGenerationChain(env = process.env) {
   // second hop (it has not been serving completions for this account), and
   // OpenRouter's free tier is the last resort before the offline answerer.
   if (env.GROQ_API_KEY) chain.push(createGroq({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL || '' }));
-  if (env.NVIDIA_API_KEY) chain.push(createNvidia({ apiKey: env.NVIDIA_API_KEY, model: env.NVIDIA_MODEL || '' }));
+  // NVIDIA is only used when a model is named for it. Its /models list is not
+  // reachable for this key and every model id we guessed came back 404 after a
+  // full timeout, so an unnamed NVIDIA hop costs the reader seconds and never
+  // answers. Set NVIDIA_MODEL to put it back in the chain.
+  if (env.NVIDIA_API_KEY && env.NVIDIA_MODEL) chain.push(createNvidia({ apiKey: env.NVIDIA_API_KEY, model: env.NVIDIA_MODEL }));
   if (env.OPENROUTER_API_KEY) chain.push(createOpenRouter({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || '' }));
   return chain;
 }

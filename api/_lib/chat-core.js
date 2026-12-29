@@ -152,6 +152,7 @@ export function anchorFromHistory(messages, corpus) {
 export async function handleChat({ messages, model = null, models = null, limit = 6, onToken = null, focus = null, focusKind = null } = {}) {
   const corpus = getCorpus();
   const checks = [];
+  const timings = [];
   let providerName = null;
   let modelUsed = null;
   // How much text has already gone out to the reader, so the caller knows whether
@@ -178,6 +179,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
         docs: retrieval.docs.map(({ movie, score }) => ({ id: movie.id, title: movie.title, year: movie.year, genres: movie.genres || [], score: Number(score.toFixed(2)) })),
       },
       streamedChars: streamed,
+      timings,
       ...extra,
     },
     };
@@ -417,6 +419,7 @@ export async function handleChat({ messages, model = null, models = null, limit 
         failures.push(`${generator.provider || 'model'}: cooling down after a rate limit`);
         continue;
       }
+      const attemptStart = Date.now();
       try {
         if (onToken && typeof generator.stream === 'function') {
           // Stream this provider. If it breaks before the first token we can still
@@ -436,9 +439,11 @@ export async function handleChat({ messages, model = null, models = null, limit 
         mode = 'live';
         providerName = generator.provider || null;
         modelUsed = generator.model || null;
+        timings.push({ provider: generator.provider, ms: Date.now() - attemptStart, ok: true });
         break;
       } catch (err) {
         failures.push(`${generator.provider || 'model'}: ${String(err && err.message).slice(0, 110)}`);
+        timings.push({ provider: generator.provider, ms: Date.now() - attemptStart, ok: false, status: err && err.status });
         // A rate limit or an empty wallet will not fix itself inside this request,
         // and the next question should not pay for it again.
         if (err && [429, 402, 503].includes(err.status)) markProviderCooldown(generator.provider);
